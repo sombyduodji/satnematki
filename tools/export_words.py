@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DB = Path.home() / "Git/satni-fst/satni.db"
+DEFAULT_DB = ROOT.parent / "satni-fst/satni.db"  # Sátni FST in a folder next to this one; --db for elsewhere
 MIN_FREQ = 100
 MAX_TRANSLATIONS = 3
 

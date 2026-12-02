@@ -121,8 +121,7 @@ stays on their device and is not spoken.
 
 The lines are kept as MP3, mono at 48 kbit/s (`tools/audio_mp3.py`): every browser and phone plays it, and it sounds the
 same as the WAV the speech service sends, at about a sixth of the size (2,542 lines, about 40 MB instead of 244 MB). The
-fetcher and `tools/store3d/make_announcements.py` need ffmpeg for that: one on the PATH, `$FFMPEG`, or pip's
-imageio-ffmpeg in `~/.cache/audio-tools`.
+fetcher and `tools/store3d/make_announcements.py` need ffmpeg for that: one on the PATH, or `$FFMPEG`.
 
 ## Word data
 

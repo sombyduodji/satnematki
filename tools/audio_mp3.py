@@ -1,10 +1,8 @@
 """The game's sound files are MP3: mono, 48 kbit/s, which every browser and phone plays and which sounds the same as the
 WAV the voices come as, at about a seventh of the size. This turns WAV into MP3 and back, with ffmpeg.
 
-ffmpeg is looked for in $FFMPEG, then on the PATH, then in ~/.cache/audio-tools (pip's imageio-ffmpeg, for a computer
-without one installed system-wide).
+ffmpeg is looked for in $FFMPEG, then on the PATH.
 """
-import glob
 import os
 import shutil
 import subprocess
@@ -15,8 +13,6 @@ BITRATE = "48k"
 
 def ffmpeg():
     found = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
-    if not found:
-        found = next(iter(sorted(glob.glob(str(Path.home() / ".cache/audio-tools/lib/python*/site-packages/imageio_ffmpeg/binaries/ffmpeg-*")))), None)
     if not found:
         raise SystemExit("ffmpeg is needed: install it, or set FFMPEG to where it is.")
     return found
