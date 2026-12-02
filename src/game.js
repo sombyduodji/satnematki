@@ -956,7 +956,7 @@ function restartRound() {
 function enterTheme(chosenTheme, { guide = true } = {}) {
   if (CLOSED_PLACES.has(chosenTheme.menuPlace ?? chosenTheme.place) || !placeOnDevice(chosenTheme.menuPlace ?? chosenTheme.place)) return; // not open yet, not in this language, or not on a phone
   theme = chosenTheme;
-  closePause();
+  if (typeof closePause === "function") closePause(); // see showPlaces()
   saying = null; // nothing from a round before is still being said
   bookHud(false); // a round of words shows it again
   document.body.classList.remove("menu");
@@ -988,6 +988,7 @@ let preparing = 0; // the round being set up; another start or the menu makes an
 const LOADING_MOST_MS = 8000; // sounds and pictures still coming after this don't keep OK greyed out
 
 async function prepareRound(run, guide) {
+  settingUp = run;
   if (!(await newRound(run)) || run !== preparing) return;
   if (theme.camp) setupCamp();
   else camp = null;
@@ -1000,6 +1001,7 @@ async function prepareRound(run, guide) {
   document.getElementById("announce")?.remove();
   // What is still being made ready: the ambience's loop and the pictures being fitted to the screen.
   await Promise.race([Promise.all([ambienceRun?.ready, picturesFitted(), animalsAhead]), new Promise((resolve) => setTimeout(resolve, LOADING_MOST_MS))]);
+  if (settingUp === run) settingUp = 0; // what is still being made now goes on in short slices, as play may begin
   if (run !== preparing) return;
   if (guide) guideReady();
   else {
@@ -1017,11 +1019,14 @@ function showLoading() {
   document.body.append(panel);
 }
 
-// Long work at the start of a round is done in slices of about this long, with the page drawing in between.
-const SLICE_MS = 12;
+// Long work at the start of a round is done in slices of about this long, with the page drawing in between. While a round is
+// being set up behind its guide or "Loading…", the slices are longer: on a slow phone the drawing between short slices took most of
+// the time (OnePlus, forest: words placed in 5.6 s with 12 ms slices, 3.9 s with 40 ms ones), and taps still come through quickly.
+const SLICE_MS = 12, SETUP_SLICE_MS = 40;
 let sliceFrom = 0;
+let settingUp = 0; // the round being set up behind the guide, if it's still the one wanted
 async function breathe() {
-  if (performance.now() - sliceFrom < SLICE_MS) return;
+  if (performance.now() - sliceFrom < (settingUp && settingUp === preparing ? SETUP_SLICE_MS : SLICE_MS)) return;
   await new Promise((resolve) => setTimeout(resolve, 0));
   sliceFrom = performance.now();
 }
@@ -1717,7 +1722,9 @@ async function sayHello(name) {
 function showPlaces() {
   preparing++; // a round still being set up stops
   closeResults();
-  closePause();
+  // src/pause.js comes after this file. On a slow network it can still be on its way when a returning player's greeting ends and
+  // brings this menu (night test 30.11: pause.js 6 s late left the greeting up for good); no pause menu can be open before it runs.
+  if (typeof closePause === "function") closePause();
   bookHud(false); // and a celebration still open goes with it
   roundEnding++;
   timerEl.hidden = true;
@@ -2104,7 +2111,7 @@ async function buildPlacesAhead() {
     do await new Promise((resolve) => setTimeout(resolve, 250));
     while (performance.now() - lastInput < AHEAD_CALM_MS);
     if (theme || cardEl.className !== "places") break; // someone chose; finish it another time
-    if (builtWorlds.has(name) || !mapsToChoose().has(name)) continue;
+    if (builtWorlds.has(name) || MADE_GROUNDS[name] || !mapsToChoose().has(name)) continue; // a place with its ground made ahead never shows this picture
     const showing = placeName;
     loadPlace(name);
     buildWorld();
