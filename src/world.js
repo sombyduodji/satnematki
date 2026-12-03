@@ -1865,13 +1865,16 @@ function paintFrameRate(now, camX, camY) {
 }
 
 // A few z's rising from whoever is asleep, so that a child can see it from afar.
+// In thirteen sizes of one white, faded by globalAlpha: the GPU path keeps a picture for each font and colour, and with a size and a
+// shade of their own every frame the z's had two new ones made and sent each time, which halved the frame rate or worse on phones.
 function paintSleepZ(cx, cy, now, phase) {
   ctx.save();
   ctx.textAlign = "center";
+  ctx.fillStyle = "#fff";
   for (let i = 0; i < 2; i++) {
     const along = ((now + phase) / 2600 + i / 2) % 1;
-    ctx.font = `bold ${4 + along * 3}px sans-serif`;
-    ctx.fillStyle = `rgba(255, 255, 255, ${Math.sin(along * Math.PI) * 0.85})`;
+    ctx.font = `bold ${4 + Math.round(along * 12) / 4}px sans-serif`;
+    ctx.globalAlpha = Math.sin(along * Math.PI) * 0.85;
     ctx.fillText("z", cx + 3 + along * 5, cy - 8 - along * 12);
   }
   ctx.restore();
