@@ -614,9 +614,8 @@ function castShadow(g, cx, cy, length, width) {
   const key = `${length}/${width}/${g.fillStyle}/${CANVAS_DETAIL}`;
   let picture = shadowPictures.get(key);
   if (!picture) {
-    picture = document.createElement("canvas");
-    picture.width = (length + 1) * CANVAS_DETAIL;
-    picture.height = (Math.ceil(length * 0.42) + width + 2) * CANVAS_DETAIL;
+    const w = (length + 1) * CANVAS_DETAIL, h = (Math.ceil(length * 0.42) + width + 2) * CANVAS_DETAIL;
+    picture = ctx.gpu ? window.satneCpuCanvas(w, h) : Object.assign(document.createElement("canvas"), { width: w, height: h });
     const p = picture.getContext("2d");
     p.fillStyle = g.fillStyle;
     p.scale(CANVAS_DETAIL, CANVAS_DETAIL);
@@ -1352,15 +1351,28 @@ function chooseCanvasDetail() {
 function fitCanvas() {
   chooseCanvasDetail();
   if (canvas.width !== VIEW_W * CANVAS_DETAIL || canvas.height !== VIEW_H * CANVAS_DETAIL) {
-    canvas.width = VIEW_W * CANVAS_DETAIL;
-    canvas.height = VIEW_H * CANVAS_DETAIL;
+    // Each on its own, as setting even the same size again makes the GPU's buffer anew.
+    if (canvas.width !== VIEW_W * CANVAS_DETAIL) canvas.width = VIEW_W * CANVAS_DETAIL;
+    if (canvas.height !== VIEW_H * CANVAS_DETAIL) canvas.height = VIEW_H * CANVAS_DETAIL;
   }
 }
 // Looked at with every frame rather than waiting to be told, so that the game never stays larger than the window.
-let fittedTo = "";
+// On a phone the window goes to fullscreen by steps, and each new canvas size made the GPU wait (0.2–0.5 s in all on a Motorola moto
+// g73, 2026-12-03): there it's fitted once the size has held for a moment.
+const FIT_SETTLES_MS = 120;
+let fittedTo = "", fitWaits = "", fitSince = 0, fittedOnce = false;
 function keepFitted() {
   const size = `${window.innerWidth}x${window.innerHeight}`;
   if (size === fittedTo) return;
+  if (TOUCH_UI && fittedOnce) {
+    if (size !== fitWaits) {
+      fitWaits = size;
+      fitSince = performance.now();
+    }
+    if (performance.now() - fitSince < FIT_SETTLES_MS) return;
+  }
+  fittedOnce = true;
+  fitWaits = "";
   fittedTo = size;
   fitCanvas();
 }

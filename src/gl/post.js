@@ -147,6 +147,9 @@
   // Back up a step after this many looks in a row at this many frames a second in play: what took the effects down was then a passing
   // thing, as a round's start. If they go down again within failMs, the device is at its limit and they stay there for the visit.
   const RISE = { fps: 55, looks: 2, failMs: 12000, most: 6 };
+  // While a phone with a PowerVR GPU goes fullscreen, the light's drawing made it stutter for seconds: 971 ms lost in gaps in the first 8 s
+  // of a round on a Motorola moto g73, 113 ms when the light waits this long after the canvas gets its new size (simulated touches, 2026-12-03).
+  const CALM_MS = 4000;
   const QUICK = { restMs: 500, resizeMs: 2000, ms: 1000, fps: 40 }; // the first look at play: how long after OK it begins (or after a new canvas size), how long it takes, and the fewest frames a second
 
   class Post {
@@ -158,13 +161,15 @@
       this.snap = null;
       this.zoomAnim = null;
       this.lastZoom = null;
-      this.quality = 2;
+      this.level = 2; // what's wanted; quality, below, is what's drawn now
+      this.calm = false;
+      this.calmUntil = -Infinity;
       try {
         const kept = localStorage.getItem(QUALITY_KEY);
-        if (kept !== null) this.quality = Math.max(0, Math.min(3, Number(kept)));
+        if (kept !== null) this.level = Math.max(0, Math.min(3, Number(kept)));
       } catch { /* private windows */ }
       this.autoQuality = true;
-      this.rise = { to: this.quality, good: 0, at: -Infinity, left: RISE.most }; // the way back up, see RISE
+      this.rise = { to: this.level, good: 0, at: -Infinity, left: RISE.most }; // the way back up, see RISE
       this.fps = { from: 0, frames: 0, last: 0, loaded: -Infinity, shown: 0, times: [] };
       this.lightTexture = null;
       this.lightReady = false;
@@ -191,11 +196,16 @@
       this.makePrograms(owner.lightGlsl);
     }
 
+    // 0 while the light waits (CALM_MS), settled once a frame so that a frame is drawn all one way.
+    get quality() { return this.calm ? 0 : this.level; }
+    set quality(q) { this.level = q; }
+
     setQuality(q, byHand = true) {
-      this.quality = Math.max(0, Math.min(3, q));
+      this.level = Math.max(0, Math.min(3, q));
       if (byHand) {
         this.autoQuality = false;
-        try { localStorage.setItem(QUALITY_KEY, String(this.quality)); } catch { /* private windows */ }
+        this.calmUntil = -Infinity;
+        try { localStorage.setItem(QUALITY_KEY, String(this.level)); } catch { /* private windows */ }
       }
     }
 
@@ -269,7 +279,15 @@
     beginScene(w, h) {
       const gl = this.gl;
       // A new size, as when the page goes fullscreen: the pictures are made again for it, which isn't play either.
-      if (this.w && (w !== this.w || h !== this.h)) this.fps.loaded = performance.now() + QUICK.resizeMs - QUICK.restMs;
+      const now = performance.now();
+      if (this.w && (w !== this.w || h !== this.h)) {
+        this.fps.loaded = now + QUICK.resizeMs - QUICK.restMs;
+        if (this.owner.slowLight && TOUCH_UI && this.autoQuality && !document.body.classList.contains("menu")) {
+          this.calmUntil = now + CALM_MS;
+          this.fps.loaded = this.calmUntil;
+        }
+      }
+      this.calm = now < this.calmUntil;
       if (this.timer && this.queries.length < 4) {
         const query = gl.createQuery();
         gl.beginQuery(this.timer.TIME_ELAPSED_EXT, query);
@@ -517,16 +535,16 @@
       const least = menu ? MENU_FPS : quick ? QUICK.fps : 50, rate = (f.frames * 1000) / (now - f.from);
       f.quick = false;
       rise.good = !menu && !quick && rate >= RISE.fps ? rise.good + 1 : 0;
-      if (this.autoQuality && this.quality > 0 && rate < least) {
-        this.quality--;
+      if (this.autoQuality && this.level > 0 && rate < least) {
+        this.level--;
         if (!quick && now - rise.at < RISE.failMs) rise.left = 0;
-        console.info(`Sátnemátki GL: effects down to ${this.quality}, as frames were slow`);
-      } else if (this.autoQuality && this.quality < rise.to && rise.left > 0 && rise.good >= RISE.looks) {
-        this.quality++;
+        console.info(`Sátnemátki GL: effects down to ${this.level}, as frames were slow`);
+      } else if (this.autoQuality && this.level < rise.to && rise.left > 0 && rise.good >= RISE.looks) {
+        this.level++;
         rise.left--;
         rise.good = 0;
         rise.at = now;
-        console.info(`Sátnemátki GL: effects back up to ${this.quality}, as frames come quickly`);
+        console.info(`Sátnemátki GL: effects back up to ${this.level}, as frames come quickly`);
       }
       f.from = now;
       f.frames = 0;

@@ -51,6 +51,19 @@
     return `${gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)}`;
   };
 
+  // A canvas the browser keeps in ordinary memory, for pictures that are read or sent to the GPU as bytes. An off-screen one where there
+  // is one: from a canvas of the page, even one asked for with willReadFrequently, Chrome waited for the GPU with each picture, 60–200 ms
+  // while a phone was busy going fullscreen (Motorola moto g73, 2026-12-03).
+  function cpuCanvas(w, h) {
+    if (typeof OffscreenCanvas === "function") {
+      const c = new OffscreenCanvas(w, h);
+      try { if (c.getContext("2d", { willReadFrequently: true })) return c; } catch { /* a browser without 2D there */ }
+    }
+    const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
+    c.getContext("2d", { willReadFrequently: true });
+    return c;
+  }
+
   class Atlas {
     constructor(gl, mostLayers) {
       this.gl = gl;
@@ -149,16 +162,17 @@
 
     // What isn't see-through in a picture, as x, y, w, h. Only for pictures the game made itself, as reading them back costs a little.
     trimmed(source, x, y, w, h) {
-      const g = this.scratchG;
-      this.scratch.width = w;
-      this.scratch.height = h;
+      this.trimCanvas ??= cpuCanvas(512, 512);
+      const t = this.trimCanvas, g = t.getContext("2d");
+      if (t.width < w || t.height < h) { t.width = Math.max(t.width, w); t.height = Math.max(t.height, h); }
       g.clearRect(0, 0, w, h);
       // An animal's picture is cut from its sheet again here, by the CPU: taken from its GPU canvas, each one waited ~10 ms for the
       // GPU on a OnePlus Nord N10, and a forest round's first steps need some 75 of them (2026-12-03).
       const unpacked = source.redraw && !x && !y && w === source.width && h === source.height && unpackedSheets.get(source.sprite);
       if (unpacked) source.redraw(g, unpacked);
       else g.drawImage(source, x, y, w, h, 0, 0, w, h);
-      const data = g.getImageData(0, 0, w, h).data;
+      this.trimRead = g.getImageData(0, 0, w, h); // kept for upload(), so that it's read only once
+      const data = this.trimRead.data;
       let x0 = w, y0 = h, x1 = -1, y1 = -1;
       for (let row = 0; row < h; row++) {
         const base = row * w * 4;
@@ -188,7 +202,11 @@
           g.clearRect(0, 0, sw, sh);
           g.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
         } else {
-          const piece = g.getImageData(sx, sy, sw, sh);
+          const from = this.trimRead, piece = new ImageData(sw, sh); // what trimmed() just read
+          for (let row = 0; row < sh; row++) {
+            const at = ((sy + row) * from.width + sx) * 4;
+            piece.data.set(from.data.subarray(at, at + sw * 4), row * sw * 4);
+          }
           gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, at.x, at.y, at.layer, sw, sh, 1, gl.RGBA, gl.UNSIGNED_BYTE, piece);
           this.uploads++;
           return;
@@ -441,6 +459,7 @@
       // the game's own pictures are kept by the CPU (src/world.js READ_BACK). Elsewhere they stay in graphics memory, which takes
       // about 350 MB less of the phone's memory.
       this.slowReadBack = /mali|immortalis/i.test(gpuName(gl));
+      this.slowLight = /powervr/i.test(gpuName(gl)); // see CALM_MS in src/gl/post.js
       const most = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS);
       this.atlas = new Atlas(gl, Math.min(8, most)); // at most 128 MB; when it fills, it empties and packs again
       this.entries = new WeakMap(); // source → { generation, version, whole entry, or pieces }
@@ -1033,9 +1052,8 @@
         const metrics = g.measureText(text);
         const pad = 2 + this.lineWidth;
         const w = Math.ceil((metrics.width + pad * 2) * scale), h = Math.ceil((metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent + pad * 2) * scale) || 1;
-        const c = document.createElement("canvas");
-        c.width = Math.max(1, w); c.height = Math.max(1, h);
-        const t = c.getContext("2d", this.slowReadBack ? { willReadFrequently: true } : undefined); // trimmed for the atlas: a GPU canvas is slow to read back on Mali
+        const c = cpuCanvas(Math.max(1, w), Math.max(1, h)); // sent to the atlas as bytes
+        const t = c.getContext("2d");
         t.scale(scale, scale);
         t.font = this.font;
         t.textBaseline = "alphabetic";
@@ -1061,6 +1079,7 @@
   }
 
   // Makes the GPU's stand-in, or returns null where WebGL 2 isn't to be had, for the game to use the 2D canvas as always.
+  window.satneCpuCanvas = cpuCanvas;
   window.makeGLContext = function makeGLContext(canvas) {
     if (location.protocol === "file:") {
       // Opened as a file, the browser won't hand the pictures to WebGL. tools/serve.py serves the game for it.

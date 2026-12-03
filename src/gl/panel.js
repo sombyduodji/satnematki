@@ -125,7 +125,7 @@
   const gpu = ctx.gpu ? ctx : null;
   if (gpu) {
     if (params.has("q")) gpu.post.setQuality(Number(params.get("q")));
-    qualityEl.value = String(gpu.post.quality);
+    qualityEl.value = String(gpu.post.level);
     qualityEl.addEventListener("change", () => { gpu.post.setQuality(Number(qualityEl.value)); qualityEl.blur(); });
   } else qualityEl.parentElement.hidden = true;
 
@@ -167,7 +167,7 @@
       if (gpu) {
         parts.push(`${gpu.stats.drawsShown} ${T.calls}`, `${gpu.stats.quadsShown} ${T.quads}`, `atlas ${gpu.atlas.layers} ${T.pages}${gpu.atlas.copyOnGrow ? "" : T.adreno}`);
         if (gpu.post.gpuMs !== null) parts.push(`GPU ${gpu.post.gpuMs.toFixed(2)} ms`);
-        if (qualityEl.value !== String(gpu.post.quality)) qualityEl.value = String(gpu.post.quality);
+        if (qualityEl.value !== String(gpu.post.level)) qualityEl.value = String(gpu.post.level);
         // Only where the place has its light baked: elsewhere there's nothing for the effects to do yet.
         const lit = !!gpu.post.light;
         if (qualityEl.disabled === lit) {
