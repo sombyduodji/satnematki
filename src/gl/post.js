@@ -143,6 +143,11 @@
   }
 
   const QUALITY_KEY = "mahtte.gl.quality";
+  const MENU_FPS = 25;
+  // Back up a step after this many looks in a row at this many frames a second in play: what took the effects down was then a passing
+  // thing, as a round's start. If they go down again within failMs, the device is at its limit and they stay there for the visit.
+  const RISE = { fps: 55, looks: 2, failMs: 12000, most: 6 };
+  const QUICK = { restMs: 500, resizeMs: 2000, ms: 1000, fps: 40 }; // the first look at play: how long after OK it begins (or after a new canvas size), how long it takes, and the fewest frames a second
 
   class Post {
     constructor(gl, owner) {
@@ -159,7 +164,8 @@
         if (kept !== null) this.quality = Math.max(0, Math.min(3, Number(kept)));
       } catch { /* private windows */ }
       this.autoQuality = true;
-      this.fps = { from: 0, frames: 0, last: 0, shown: 0, times: [] };
+      this.rise = { to: this.quality, good: 0, at: -Infinity, left: RISE.most }; // the way back up, see RISE
+      this.fps = { from: 0, frames: 0, last: 0, loaded: -Infinity, shown: 0, times: [] };
       this.lightTexture = null;
       this.lightReady = false;
       this.lightPixelsKept = new Map(); // a place's light map as read back, by its address
@@ -262,6 +268,8 @@
 
     beginScene(w, h) {
       const gl = this.gl;
+      // A new size, as when the page goes fullscreen: the pictures are made again for it, which isn't play either.
+      if (this.w && (w !== this.w || h !== this.h)) this.fps.loaded = performance.now() + QUICK.resizeMs - QUICK.restMs;
       if (this.timer && this.queries.length < 4) {
         const query = gl.createQuery();
         gl.beginQuery(this.timer.TIME_ELAPSED_EXT, query);
@@ -495,15 +503,30 @@
       f.times.push(now);
       while (f.times.length && now - f.times[0] > 1000) f.times.shift();
       f.shown = f.times.length;
-      if (now - f.last > 250 || window.roundLoading) { f.from = now; f.frames = 0; } // see roundLoading in src/world.js
-      if (window.roundLoading) f.quick = true; // the first look at play is a short one: see SMOOTH in src/world.js
+      if (window.roundLoading) { f.quick = true; f.loaded = now; } // the first look at play is a short one: see SMOOTH in src/world.js
+      // Not counted: the round's loading (see roundLoading in src/world.js) and play's first half second, which is spent on OK itself,
+      // going fullscreen and the first pictures of the animals. It took the effects down on phones that then played at 56–60 (OnePlus
+      // Nord N10, 2026-12-03).
+      if (now - f.last > 250 || now - f.loaded < QUICK.restMs) { f.from = now; f.frames = 0; }
       f.last = now;
       f.frames++;
-      if (now - f.from < (f.quick ? 1000 : 4000)) return;
+      if (now - f.from < (f.quick ? QUICK.ms : 4000)) return;
+      // The short look is only for phones far too slow; the next one decides the rest. In the menu a phone may slow its own screen to 30
+      // when nobody touches it (Motorola moto g73 held sideways, 2026-12-03), which says nothing about how fast it draws.
+      const menu = document.body.classList.contains("menu"), quick = f.quick, rise = this.rise;
+      const least = menu ? MENU_FPS : quick ? QUICK.fps : 50, rate = (f.frames * 1000) / (now - f.from);
       f.quick = false;
-      if (this.autoQuality && this.quality > 0 && (f.frames * 1000) / (now - f.from) < 50) {
+      rise.good = !menu && !quick && rate >= RISE.fps ? rise.good + 1 : 0;
+      if (this.autoQuality && this.quality > 0 && rate < least) {
         this.quality--;
+        if (!quick && now - rise.at < RISE.failMs) rise.left = 0;
         console.info(`Sátnemátki GL: effects down to ${this.quality}, as frames were slow`);
+      } else if (this.autoQuality && this.quality < rise.to && rise.left > 0 && rise.good >= RISE.looks) {
+        this.quality++;
+        rise.left--;
+        rise.good = 0;
+        rise.at = now;
+        console.info(`Sátnemátki GL: effects back up to ${this.quality}, as frames come quickly`);
       }
       f.from = now;
       f.frames = 0;

@@ -153,7 +153,11 @@
       this.scratch.width = w;
       this.scratch.height = h;
       g.clearRect(0, 0, w, h);
-      g.drawImage(source, x, y, w, h, 0, 0, w, h);
+      // An animal's picture is cut from its sheet again here, by the CPU: taken from its GPU canvas, each one waited ~10 ms for the
+      // GPU on a OnePlus Nord N10, and a forest round's first steps need some 75 of them (2026-12-03).
+      const unpacked = source.redraw && !x && !y && w === source.width && h === source.height && unpackedSheets.get(source.sprite);
+      if (unpacked) source.redraw(g, unpacked);
+      else g.drawImage(source, x, y, w, h, 0, 0, w, h);
       const data = g.getImageData(0, 0, w, h).data;
       let x0 = w, y0 = h, x1 = -1, y1 = -1;
       for (let row = 0; row < h; row++) {

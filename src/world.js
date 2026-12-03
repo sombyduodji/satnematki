@@ -1579,6 +1579,16 @@ function pumpFinePictures() {
 // Animals made ahead by tools/make_animals.py. They're sharp from the start, and the game needn't draw them.
 const BAKED_DETAIL = 4;
 const bakedSheets = new Map();
+// The sheets of this round's animals, unpacked and kept by the CPU, for the GPU path to cut its pictures from: from the PNG itself the
+// browser at times unpacked the whole sheet again for each picture (16 ms on a OnePlus Nord N10). Only one round's are kept.
+const unpackedSheets = new Map();
+function unpackSheet(sprite) {
+  const sheet = bakedSheets.get(sprite);
+  if (!ctx.gpu || unpackedSheets.has(sprite) || !sheet?.naturalWidth) return;
+  const c = Object.assign(document.createElement("canvas"), { width: sheet.naturalWidth, height: sheet.naturalHeight });
+  c.getContext("2d", { willReadFrequently: true }).drawImage(sheet, 0, 0);
+  unpackedSheets.set(sprite, c);
+}
 // One breed of dog to a round. They're all simply the word for dog, and the card only names the breed once it's found.
 const DOG_BREEDS = { lapinkoira: "suomenlapinkoira", lapinporokoira: "lapinporokoira", pystykorva: "suomenpystykorva", pohjanpystykorva: "pohjanpystykorva", hirvikoira: "norjanhirvikoira", karhukoira: "karjalankarhukoira", husky: "siperianhusky", labradori: "labradorinnoutaja" };
 let dogBreed = "lapinkoira";
@@ -1603,9 +1613,12 @@ function bakedAnimal(sprite, facing, frame) {
       c.offsetX = Math.round((x / BAKED_DETAIL) * CANVAS_DETAIL) / CANVAS_DETAIL;
       c.offsetY = Math.round((y / BAKED_DETAIL) * CANVAS_DETAIL) / CANVAS_DETAIL;
     }
-    const g = c.getContext("2d", READ_BACK);
-    g.imageSmoothingQuality = "high";
-    g.drawImage(sheet, column * w, (facing % rows) * h, w, h, tight ? 0 : Math.round(x * scale), tight ? 0 : Math.round(y * scale), Math.ceil(w * scale), Math.ceil(h * scale));
+    c.redraw = (g, from = sheet) => {
+      g.imageSmoothingQuality = "high";
+      g.drawImage(from, column * w, (facing % rows) * h, w, h, tight ? 0 : Math.round(x * scale), tight ? 0 : Math.round(y * scale), Math.ceil(w * scale), Math.ceil(h * scale));
+    };
+    c.redraw(c.getContext("2d", READ_BACK));
+    c.sprite = sprite; // the GPU path draws it once more as it packs the picture (trimmed in src/gl/gl2d.js), from unpackedSheets
     modelImages.set(key, c);
   }
   return modelImages.get(key);

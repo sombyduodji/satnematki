@@ -3914,9 +3914,12 @@ async function buildAnimalsAhead() {
   // Those with pictures made ahead: their pictures are loaded and cut while the guide is read, a few at a time.
   const baked = [...new Set(objects.filter((o) => ANIMALS.has(o.word.sprite)).map((o) => bakedName(o.word.sprite, o.word.colour)))].filter((name) => window.MAHTTE_ANIMALS?.[name]);
   for (const name of baked) bakedAnimal(name, 0, window.MAHTTE_ANIMALS[name].frames[0]); // asks for every sheet at once
+  for (const name of [...unpackedSheets.keys()]) if (!baked.includes(name)) unpackedSheets.delete(name);
   for (const name of baked) {
     const sheet = bakedSheets.get(name);
     await sheet.decode().catch(() => {});
+    if (round !== objects) return;
+    unpackSheet(name);
     const { frames } = window.MAHTTE_ANIMALS[name];
     for (let facing = 0; facing < 4; facing++) {
       for (const frame of frames) {
