@@ -553,6 +553,9 @@
       this.begin();
       this.flush();
       this.post.finish(view);
+      // Sent to the GPU now, frame by frame. Without this the menu stopped every 1.5 s or so (Chrome 158): for 0.37 s on a Motorola moto
+      // g73, once for every 16 MB of corners given to bufferData, 0.4 s on a OnePlus Nord N10, 0.26 s on a Nothing Phone (2a).
+      this.gl.flush();
       this.inFrame = false;
       this.stats.drawsShown = this.stats.draws;
       this.stats.quadsShown = this.stats.quads;
