@@ -1,6 +1,5 @@
 // The world: an isometric place seen through a camera that follows the character. Drawing only;
 // the rules and the movement are in game.js. The places come from tools/make_map.py.
-const TILE = 16;
 let placeName, MAP, START, SPOTS, WIDTH, HEIGHT, WORLD_W, WORLD_H, OX, forestAt, trees, treeMap;
 const SOLID_TILES = new Set("vQewBWXKSCMDRZPETVGHYJIOUNAokn_"); // _ is nothing at all, beyond the walls of a room that isn't square
 const BLOCK_TILES = new Set("vQeBWXKSCMDRZPETVGHYJIOUNokn")
@@ -38,7 +37,6 @@ function noise(x, y) {
   return n - Math.floor(n);
 }
 
-const isWater = (t) => t === "w" || t === "b";
 const pick = (list, value) => list[Math.floor(value * list.length) % list.length];
 
 
@@ -106,129 +104,7 @@ const measureForest = () => MAP.map((row, y) => [...row].map((_, x) => {
   return n / 25;
 }));
 
-// ------------------------------------------------------------- ground colours
-const GRASS_RAMP = ["#3f7c40", "#4a8a45", "#55984a", "#60a44f", "#6daf55", "#7cb95c"];
-const FOREST_RAMP = ["#2c5c38", "#33683b", "#3b743e", "#458043"];
-const DIRT = ["#b4966a", "#c0a274", "#cbae7f", "#d6bb8d", "#a68a60"];
-
-function groundPixel(tx, ty, wx, wy) {
-  const grain = noise(wx, wy);
-  const broad = smooth(wx / 46, wy / 46) * 0.7 + smooth(wx / 13, wy / 13) * 0.3;
-  const forest = (forestAt[ty][tx] + (forestAt[ty][Math.min(WIDTH - 1, tx + 1)] + forestAt[Math.min(HEIGHT - 1, ty + 1)][tx]) / 2) / 2;
-  const level = broad + (grain - 0.5) * 0.22;
-  if (forest > 0.3 + (grain - 0.5) * 0.14) {
-    if (smooth(wx / 9 + 40, wy / 9) > 0.8) return grain > 0.4 ? "#b5c6a3" : "#9fb392"; // pale moss and lichen
-    return FOREST_RAMP[Math.max(0, Math.min(3, Math.floor(level * 4)))];
-  }
-  return GRASS_RAMP[Math.max(0, Math.min(5, Math.floor(level * 6)))];
-}
-
-// Town and indoor ground.
-function asphaltPixel(wx, wy) {
-  const grain = noise(wx, wy);
-  return grain > 0.97 ? "#7a7f86" : grain < 0.03 ? "#44484e" : smooth(wx / 11, wy / 11) > 0.55 ? "#5c6168" : "#565b62";
-}
-
-// Lines between the bays and across each end. A bay is two tiles deep, so none between its two rows.
-function bayPixel(wx, wy, lx, ly) {
-  const tx = Math.floor(wx / TILE), ty = Math.floor(wy / TILE);
-  const line = lx < 1.2
-    || (lx > 14.8 && tileOr(tx + 1, ty, "a") !== "q")
-    || (ly < 1.2 && tileOr(tx, ty - 1, "a") !== "q")
-    || (ly > 14.8 && tileOr(tx, ty + 1, "a") !== "q");
-  return line ? "#e8e8df" : asphaltPixel(wx, wy);
-}
-
-function pavementPixel(wx, wy, lx, ly) {
-  if (lx % 8 < 0.8 || ly % 8 < 0.8) return "#8b8c88";
-  return noise(wx, wy) > 0.9 ? "#a8a9a3" : "#b4b5ae";
-}
-
-function woodFloorPixel(wx, wy, lx, ly) {
-  if (ly % 5.33 < 0.7) return "#6f4726";
-  const board = Math.floor(ly / 5.33) + Math.floor(wy / TILE) * 3;
-  if ((lx + board * 5) % 16 < 0.7) return "#6f4726";
-  const grain = noise(Math.floor(wx / 3), wy);
-  return grain > 0.75 ? "#a9743f" : grain > 0.3 ? "#b98249" : "#c28c52";
-}
-
-function tiledFloorPixel(wx, wy) {
-  const light = (Math.floor(wx / TILE) + Math.floor(wy / TILE)) % 2 === 0;
-  const grain = noise(wx, wy);
-  return light ? (grain > 0.92 ? "#dcd8cc" : "#e8e4d8") : grain > 0.92 ? "#b4c4c8" : "#c0d0d4";
-}
-
-function classroomFloorPixel(wx, wy, lx, ly) {
-  if (lx < 0.6 || ly < 0.6) return "#a79d86";
-  const grain = noise(wx, wy);
-  return grain > 0.93 ? "#bfb59c" : smooth(wx / 17, wy / 17) > 0.5 ? "#cdc3a9" : "#c6bca2";
-}
-
-function carpetPixel(wx, wy) {
-  const fluff = noise(wx, wy);
-  return fluff > 0.8 ? "#b97f70" : fluff > 0.35 ? "#ad7264" : "#a2685b";
-}
-
-function bathroomFloorPixel(wx, wy, lx, ly) {
-  if (lx % 8 < 0.6 || ly % 8 < 0.6) return "#9fb8c0";
-  return noise(wx, wy) > 0.9 ? "#c4dde2" : "#d0e6ea";
-}
-
 const SITTING_ON_SOFA = new Set(["eadni", "viellja"]);
-const FLOORS = { c: carpetPixel, j: bathroomFloorPixel, a: asphaltPixel, q: bayPixel, s: pavementPixel, F: woodFloorPixel, f: tiledFloorPixel, L: classroomFloorPixel };
-
-function pathPixel(tx, ty, wx, wy, lx, ly) {
-  const grain = noise(wx, wy);
-  const wob = smooth(wx / 5, wy / 5) * 4;
-  const open = (a, b) => { const t = tileOr(tx + a, ty + b, "g"); return t !== "p" && t !== "b"; };
-  const edge = (open(-1, 0) && lx < wob) || (open(1, 0) && 15 - lx < wob) || (open(0, -1) && ly < wob) || (open(0, 1) && 15 - ly < wob);
-  if (edge) return groundPixel(tx, ty, wx, wy);
-  if (grain > 0.975) return "#8c7350"; // pebbles
-  if (grain < 0.03) return "#e4cda2";
-  return DIRT[Math.floor(smooth(wx / 3, wy / 3) * 4.99)];
-}
-
-function waterPixel(tx, ty, wx, wy, lx, ly) {
-  const dry = (a, b) => { const t = tileOr(tx + a, ty + b, "g"); return t !== "w" && t !== "b"; };
-  const fromN = dry(0, -1) ? ly : 99, fromS = dry(0, 1) ? 15 - ly : 99;
-  const fromW = dry(-1, 0) ? lx : 99, fromE = dry(1, 0) ? 15 - lx : 99;
-  const grain = noise(wx, wy);
-  if (Math.min(fromN, fromW) < 2) return "#123a6b"; // banks on the sunny side shade the water
-  if (Math.min(fromS, fromE) < 1 && grain > 0.35) return "#c9ecf8"; // foam
-  const shore = Math.min(fromN, fromS, fromW, fromE) + (grain - 0.5) * 3;
-  if (shore < 3) return "#4f9fd2";
-  const streak = noise(Math.floor(wx / 7), wy);
-  if (shore < 6) return streak > 0.5 ? "#3a86c2" : "#3379b4";
-  return streak > 0.75 ? "#2f75b4" : streak > 0.35 ? "#2767a4" : "#215a96";
-}
-
-function diamond(g, tx, ty, drop, colour) {
-  const cx = isoX(tx, ty), top = isoY(tx, ty) + drop;
-  for (let row = 0; row < 2 * HH; row++) {
-    const half = row < HH ? (row + 1) * 2 : (2 * HH - row) * 2;
-    for (let sx = -half; sx < half; sx++) {
-      const a = (sx + 0.5) / HW, b = (row + 0.5) / HH;
-      const u = Math.min(0.999, Math.max(0, (a + b) / 2)), v = Math.min(0.999, Math.max(0, (b - a) / 2));
-      g.fillStyle = colour((tx + u) * TILE, (ty + v) * TILE, u * TILE, v * TILE);
-      g.fillRect(cx + sx, top + row, 1, 1);
-    }
-  }
-}
-
-// Bank faces: earth with stones and hanging grass. The side away from the sun is darker.
-function bankFace(g, tx, ty, depth, east) {
-  const cx = isoX(tx, ty), top = isoY(tx, ty);
-  const tones = east ? ["#3c2a1b", "#46311f", "#503825"] : ["#5e432a", "#6d4e30", "#7c5a39"];
-  for (let i = 0; i < HW; i++) {
-    const x = east ? cx + HW - 1 - i : cx - HW + i;
-    const y0 = top + HH + Math.floor(i / 2);
-    for (let d = 0; d < depth; d++) {
-      const n = noise(x, y0 + d + tx);
-      g.fillStyle = d === 0 ? "#2f6232" : d === 1 && n > 0.5 ? "#3f7538" : n > 0.94 ? "#9b9a92" : tones[Math.floor(n * 3)];
-      g.fillRect(x, y0 + d, 1, 1);
-    }
-  }
-}
 
 // ------------------------------------------------------------------ the trees
 function addOutline(g, w, h, thick) {
@@ -577,8 +453,7 @@ function paintPiece([sx, sy, w, h, left, top]) {
   ctx.lit = true;
 }
 
-// Sets everything up for one of the places. Each is drawn once and kept.
-const builtWorlds = new Map();
+// Sets everything up for one of the places. Their grounds are pictures made ahead (MADE_GROUNDS).
 function loadPlace(name) {
   setViewDetail(name);
   const place = window.MAHTTE_MAPS[name];
@@ -593,7 +468,6 @@ function loadPlace(name) {
   OX = HEIGHT * HW + MARGIN;
   forestAt = measureForest();
   treeMap = trees = placeThings();
-  worldImage = builtWorlds.get(name) || null;
   lastDraw = null;
   // The GPU lights what moves by the light baked for the place, where there is one.
   if (ctx.gpu) ctx.useLight(window.MAHTTE_LIGHTS?.[name] ?? null, `art/${name}/light.png`);
@@ -629,105 +503,6 @@ function castShadow(g, cx, cy, length, width) {
   g.drawImage(picture, cx, cy - width / 2 - 1, picture.width / CANVAS_DETAIL, picture.height / CANVAS_DETAIL);
 }
 
-// ------------------------------------------------------------- building the world
-function scatter(g, tx, ty) {
-  const cx = isoX(tx, ty), cy = isoY(tx, ty) + HH;
-  for (let i = 0; i < 5; i++) {
-    const n = noise(tx * 7 + i * 13, ty * 5 + i);
-    const x = cx - 11 + Math.floor(noise(tx + i, ty * 2 + 9) * 22);
-    const y = cy - 5 + Math.floor(noise(tx * 2 + 3, ty + i) * 10);
-    if (Math.abs(x - cx) / 16 + Math.abs(y - cy) / 8 > 0.9) continue;
-    if (n < 0.45) { // grass tuft
-      g.fillStyle = "#2f6232"; g.fillRect(x, y, 1, 3); g.fillRect(x + 2, y + 1, 1, 2);
-      g.fillStyle = "#86c766"; g.fillRect(x + 1, y - 1, 1, 3);
-    } else if (n < 0.62) { // flowers
-      g.fillStyle = "#2f6232"; g.fillRect(x, y + 1, 1, 1);
-      g.fillStyle = pick(["#f7f3e3", "#f4d35e", "#c9a0e8", "#f7f3e3"], noise(tx * 3, ty * 5 + i));
-      g.fillRect(x, y, 1, 1);
-    } else if (n < 0.7) { // a small stone with its shadow
-      g.fillStyle = "rgba(10, 28, 44, 0.35)"; g.fillRect(x + 1, y + 2, 4, 1);
-      g.fillStyle = "#7f8488"; g.fillRect(x, y, 4, 2);
-      g.fillStyle = "#b5bbbf"; g.fillRect(x, y, 2, 1);
-    } else if (n < 0.76) { // berries
-      g.fillStyle = "#2c6a38"; g.fillRect(x, y, 3, 2);
-      g.fillStyle = "#c8323f"; g.fillRect(x, y, 1, 1); g.fillRect(x + 2, y + 1, 1, 1);
-    } else if (n < 0.83) { // a low shrub
-      g.fillStyle = "rgba(10, 28, 44, 0.3)"; g.fillRect(x + 1, y + 3, 7, 1);
-      g.fillStyle = "#2d6236"; g.fillRect(x, y, 7, 3);
-      g.fillStyle = "#4a8f49"; g.fillRect(x + 1, y - 1, 4, 2);
-      g.fillStyle = "#79b961"; g.fillRect(x + 1, y - 1, 2, 1);
-    }
-  }
-}
-
-function buildWorld() {
-  const image = document.createElement("canvas");
-  image.width = WORLD_W; image.height = WORLD_H;
-  const g = image.getContext("2d");
-  // Beyond the map: a dark forest or dark town, so the edge of the world never shows.
-  g.fillStyle = placeName === "forest" || placeName === "camp" ? "#14302a" : placeName === "city" ? "#23262c" : "#191614";
-  g.fillRect(0, 0, WORLD_W, WORLD_H);
-  if (placeName === "forest" || placeName === "camp") {
-    const dark = outlined(30, 40, (d) => d.drawImage(PINES[1], 1, 0));
-    const shade = dark.getContext("2d");
-    shade.globalCompositeOperation = "source-atop";
-    shade.fillStyle = "rgba(10, 34, 30, 0.82)";
-    shade.fillRect(0, 0, 30, 40);
-    for (let y = -20; y < WORLD_H; y += 13) for (let x = -20 + (y % 26 ? 11 : 0); x < WORLD_W; x += 22) g.drawImage(dark, x + Math.floor(noise(x, y) * 8), y);
-  }
-
-  for (let sum = 0; sum < WIDTH + HEIGHT; sum++) {
-    for (let ty = 0; ty < HEIGHT; ty++) {
-      const tx = sum - ty;
-      if (tx < 0 || tx >= WIDTH) continue;
-      const tile = MAP[ty][tx];
-      if (tile === "_") continue;
-      const eastEdge = tileOr(tx + 1, ty, "_") === "_", southEdge = tileOr(tx, ty + 1, "_") === "_";
-      if (isWater(tile)) {
-        diamond(g, tx, ty, WATER_DROP, (wx, wy, lx, ly) => waterPixel(tx, ty, wx, wy, lx, ly));
-      } else {
-        diamond(g, tx, ty, 0, tile === "p"
-          ? (wx, wy, lx, ly) => pathPixel(tx, ty, wx, wy, lx, ly)
-          : FLOORS[tile] || (BLOCK_TILES.has(tile) ? () => "#3a3a3a" : (wx, wy) => groundPixel(tx, ty, wx, wy)));
-        const low = (t) => isWater(t);
-        if (eastEdge || low(tileOr(tx + 1, ty, "g"))) bankFace(g, tx, ty, eastEdge ? EDGE : WATER_DROP, true);
-        if (southEdge || low(tileOr(tx, ty + 1, "g"))) bankFace(g, tx, ty, southEdge ? EDGE : WATER_DROP, false);
-        if (tile === "g" || tile === "t") scatter(g, tx, ty);
-      }
-    }
-  }
-  // Bridges sit at ground level over the water.
-  for (let ty = 0; ty < HEIGHT; ty++) for (let tx = 0; tx < WIDTH; tx++) {
-    if (MAP[ty][tx] !== "b") continue;
-    const cx = isoX(tx, ty), top = isoY(tx, ty);
-    g.fillStyle = "rgba(10, 28, 44, 0.45)";
-    for (let i = 0; i < 14; i++) g.fillRect(cx - 12 + i, top + 12 + Math.floor(i / 2), 1, 3);
-    diamond(g, tx, ty, 0, (wx, wy, lx, ly) => {
-      const u = lx / TILE, v = ly / TILE;
-      if (u < 0.14 || u > 0.86) return waterPixel(tx, ty, wx, wy, lx, ly);
-      if (u < 0.2 || u > 0.8) return "#4a2e18";
-      const plank = Math.floor(v * 5);
-      const n = noise(wx, wy);
-      if ((v * 5) % 1 < 0.14) return "#5c3a1e";
-      return n > 0.8 ? "#8a5f35" : plank % 2 ? "#9b6b3a" : "#b5854f";
-    });
-  }
-  // All cast shadows go on one layer first, so where they overlap they don't get darker.
-  const layer = document.createElement("canvas");
-  layer.width = WORLD_W; layer.height = WORLD_H;
-  const s = layer.getContext("2d");
-  s.fillStyle = SHADOW;
-  for (const t of trees) {
-    if (t.block) castShadow(s, t.x + 4, t.y - 2, 22, 12);
-    else castShadow(s, t.x - 3, t.y, Math.round(t.image.height * 0.72), Math.round(t.image.width * 0.34));
-  }
-  g.globalAlpha = 0.34;
-  g.drawImage(layer, 0, 0);
-  g.globalAlpha = 1;
-  builtWorlds.set(placeName, image);
-  return image;
-}
-
 const houseImage = outlined(36, 40, (g) => {
   const cx = 17, cy = 36, wall = 11;
   const poly = (pts, colour) => {
@@ -757,7 +532,6 @@ const houseImage = outlined(36, 40, (g) => {
 
 const cam = { x: 0, y: 0, lookX: 0, lookY: 0 };
 const CAMERA = { followMs: 260, ahead: 16, aheadMs: 420 };
-let worldImage = null;
 let lastDraw = null;
 
 // At a lesson nobody walks, so the view stays where the board and all the desks can be seen.
@@ -1910,7 +1684,6 @@ function draw(now) {
   try { drawWorldNow(now); } finally { drawingWorld = false; }
 }
 function drawWorldNow(now) {
-  if (!worldImage && !MADE_GROUNDS[placeName]) worldImage = buildWorld();
   const dt = lastDraw === null ? 16 : Math.max(0, Math.min(now - lastDraw, 100));
   lastDraw = now;
   const moveX = me.moveX, moveY = me.moveY;
@@ -1944,8 +1717,10 @@ function drawWorldNow(now) {
     paintMadeGround(camX, camY, MADE_GROUNDS[placeName]);
     paintSignWords(seen);
   }
-  else if (viewDetail > 1) ctx.drawImage(doubledImage(worldImage), camX * 2, camY * 2, VIEW_W * 2, VIEW_H * 2, camX, camY, VIEW_W, VIEW_H);
-  else ctx.drawImage(worldImage, camX, camY, VIEW_W, VIEW_H, camX, camY, VIEW_W, VIEW_H);
+  else { // the camp, closed for now: its ground, once drawn here by buildWorld, was last in v0.5.4.4
+    ctx.fillStyle = "#14302a";
+    ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+  }
 
   ctx.lit = true;
   if (placeName === "forest") paintForestLife(now, seen);

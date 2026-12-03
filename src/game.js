@@ -1403,7 +1403,6 @@ function samiChanged() {
   }
   menuPlaces();
   cardEl.querySelector(`.sami-card .opt[data-sami="${SAMI}"]`)?.focus();
-  buildPlacesAhead(); // North Sámi has more places to draw than Inari
 }
 
 function setAudioOnly(on) {
@@ -1744,7 +1743,6 @@ function showPlaces() {
   stopLoudspeaker();
   setAmbience(null);
   menuPlaces();
-  buildPlacesAhead();
 }
 
 // The menu fills the page, so nothing needs scrolling to, and asks one thing at a time: where, and then how hard.
@@ -2090,34 +2088,6 @@ function moveMenuFocus(dx, dy) {
     }
   }
   best?.focus();
-}
-
-// Drawing a whole place takes a moment, which is a hitch if it happens as a round starts. Do it while the menu is up, but it
-// blocks the page while it draws: the forest for about 3 s on a mid-range phone (measured with the CPU slowed 6x, 2026-11-13).
-// So only the places that can be chosen here (a phone has three, Inari Sámi one), and each only once the menu has had no
-// taps or keys for a while, so that a choice isn't kept waiting.
-const AHEAD_CALM_MS = 1500;
-let lastInput = 0;
-for (const type of ["pointerdown", "touchstart", "keydown"]) {
-  document.addEventListener(type, () => (lastInput = performance.now()), { capture: true, passive: true });
-}
-const mapsToChoose = () => new Set(THEMES.filter((t) => !CLOSED_PLACES.has(t.menuPlace ?? t.place) && placeOnDevice(t.menuPlace ?? t.place)).map((t) => t.place));
-let buildingAhead = false;
-async function buildPlacesAhead() {
-  if (buildingAhead) return;
-  buildingAhead = true;
-  lastInput = performance.now(); // the menu has only just come up: let its first taps through
-  for (const name of Object.keys(window.MAHTTE_MAPS)) {
-    do await new Promise((resolve) => setTimeout(resolve, 250));
-    while (performance.now() - lastInput < AHEAD_CALM_MS);
-    if (theme || cardEl.className !== "places") break; // someone chose; finish it another time
-    if (builtWorlds.has(name) || MADE_GROUNDS[name] || !mapsToChoose().has(name)) continue; // a place with its ground made ahead never shows this picture
-    const showing = placeName;
-    loadPlace(name);
-    buildWorld();
-    loadPlace(showing);
-  }
-  buildingAhead = false;
 }
 
 // A new player: the character chooser, then the name question with nothing filled in.
@@ -3905,10 +3875,11 @@ async function buildStoreAhead() {
   for (const o of round) {
     if (round !== objects) return;
     modelImage(o.word.sprite, 0, 0, 0, o.word.colour);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await breathe();
   }
 }
 
+const PICTURES_SETTLE_MS = 400;
 async function buildAnimalsAhead() {
   const round = objects;
   // Those with pictures made ahead: their pictures are loaded and cut while the guide is read, a few at a time.
@@ -3926,9 +3897,12 @@ async function buildAnimalsAhead() {
         if (round !== objects) return;
         bakedAnimal(name, facing, frame);
       }
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await breathe();
     }
   }
+  // The pictures are still being finished on the GPU: with OK at once, play's first seconds stuttered (0.3 s lost on a Motorola moto g73,
+  // 0.06 s after this rest, 2026-12-03). The guide is still ready over a second sooner than with a pause after each facing.
+  if (baked.length) await new Promise((resolve) => setTimeout(resolve, PICTURES_SETTLE_MS));
   for (const sprite of new Set(objects.map((o) => o.word.sprite))) {
     if (!ANIMALS.has(sprite) || window.MAHTTE_ANIMALS?.[bakedName(sprite)]) continue;
     for (let facing = 0; facing < 4; facing++) {
@@ -3936,7 +3910,7 @@ async function buildAnimalsAhead() {
         if (round !== objects) return;
         modelImage(sprite, facing, frame);
       }
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await breathe();
     }
   }
 }
@@ -5570,8 +5544,14 @@ document.getElementById("change-place").addEventListener("click", () => {
   if (cardEl.className !== "chooser" && cardEl.className !== "greeting") showPlaces();
 });
 
-placeCamera();
-showPrompt();
-if (chosen) greet();
-else showChooser();
-requestAnimationFrame(frame);
+// Begins once the last script of the page has run: this one is followed by pause.js, touch.js and the effects' panel, and on a slow
+// network the greeting or a first tap could come before them (night test 2026-11-30). One that can't be loaded doesn't hold it up.
+function startGame() {
+  placeCamera();
+  showPrompt();
+  if (chosen) greet();
+  else showChooser();
+  requestAnimationFrame(frame);
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startGame, { once: true });
+else startGame();
