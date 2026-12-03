@@ -1379,10 +1379,13 @@ function unpackSheet(sprite) {
 const DOG_BREEDS = { lapinkoira: "suomenlapinkoira", lapinporokoira: "lapinporokoira", pystykorva: "suomenpystykorva", pohjanpystykorva: "pohjanpystykorva", hirvikoira: "norjanhirvikoira", karhukoira: "karjalankarhukoira", husky: "siperianhusky", labradori: "labradorinnoutaja" };
 let dogBreed = "lapinkoira";
 const chooseDogBreed = () => { const breeds = Object.keys(DOG_BREEDS); dogBreed = breeds[Math.floor(Math.random() * breeds.length)]; };
+function askForSheet(sprite) {
+  if (window.MAHTTE_ANIMALS?.[sprite] && !bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new Image()), { src: `art/animals/${sprite}.png` }));
+}
 function bakedAnimal(sprite, facing, frame) {
-  if (!bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new Image()), { src: `art/animals/${sprite}.png` }));
+  askForSheet(sprite);
   const sheet = bakedSheets.get(sprite);
-  if (!sheet.complete || !sheet.naturalWidth) return null;
+  if (!sheet?.complete || !sheet.naturalWidth) return null;
   const { frames, rows, x, y, w, h } = window.MAHTTE_ANIMALS[sprite];
   const column = Math.max(0, frames.indexOf(frame));
   const key = `baked/${sprite}/${facing}/${frames[column]}/${CANVAS_DETAIL}`;

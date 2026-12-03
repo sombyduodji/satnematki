@@ -1108,6 +1108,9 @@ async function newRound(run) {
   loudspeaker.wait = null; // till the basket is taken; one already speaking goes on
   const { find, extra } = theme.words();
   const picked = [...find, ...extra];
+  // The animals' sheets are asked for now, to load while their places are being found.
+  chooseDogBreed();
+  for (const word of picked) if (ANIMALS.has(word.sprite)) askForSheet(bakedName(word.sprite, word.colour));
   for (let attempt = 0; attempt < PLACING_TRIES; attempt++) {
     const used = new Set();
     const placed = [];
@@ -1150,7 +1153,6 @@ async function newRound(run) {
     if (run !== preparing) return false;
     if (reached) break;
   }
-  chooseDogBreed();
   chooseSleepers();
   prepareLines(objects.map((o) => wordLine(o.word))); // only this round's, as there are hundreds in all
   animalsAhead = Promise.all([buildAnimalsAhead(), buildStoreAhead()]);
@@ -2887,6 +2889,13 @@ async function spreadOverGridSliced(visit, run) {
   }
 }
 function* spreading(visit) {
+  // Each cell is looked at from up to eight sides, and blockedAt looks through everything placed: its answer is kept, as nothing moves
+  // meanwhile. Without it a forest round's check took 2.1 s on a OnePlus Nord N10 (2026-12-03). 0 not asked yet, 1 free, 2 blocked.
+  const wide = WIDTH * GRID, high = HEIGHT * GRID, known = new Uint8Array(wide * high);
+  const blocked = (cx, cy) => {
+    if (cx < 0 || cy < 0 || cx >= wide || cy >= high) return true;
+    return (known[cy * wide + cx] ||= blockedAt((cx + 0.5) / GRID, (cy + 0.5) / GRID) ? 2 : 1) === 2;
+  };
   // Start from every cell in clear reach, as the character may be standing between grid cells.
   const from = new Map();
   const queue = [];
@@ -2905,8 +2914,8 @@ function* spreading(visit) {
     if (visit(cx, cy, (cx + 0.5) / GRID, (cy + 0.5) / GRID)) break;
     for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const nx = cx + a, ny = cy + b;
-      if (from.has(gridKey(nx, ny)) || blockedAt((nx + 0.5) / GRID, (ny + 0.5) / GRID)) continue;
-      if (a && b && (blockedAt((cx + a + 0.5) / GRID, (cy + 0.5) / GRID) || blockedAt((cx + 0.5) / GRID, (cy + b + 0.5) / GRID))) continue;
+      if (from.has(gridKey(nx, ny)) || blocked(nx, ny)) continue;
+      if (a && b && (blocked(cx + a, cy) || blocked(cx, cy + b))) continue;
       from.set(gridKey(nx, ny), [cx, cy]);
       queue.push([nx, ny]);
     }
@@ -2948,13 +2957,14 @@ async function everythingInReach(run) {
 }
 
 // Whether a thing of this size standing here shows in full, with nothing in front of it on the screen.
-function openSpot([x, y], halfWide, tall) {
-  const cx = isoX(x + 0.5, y + 0.5), cy = isoY(x + 0.5, y + 0.5);
-  return !treeMap.some((t) => {
-    if (t.mx + t.my <= x + y + 1) return false;
-    const left = t.x - t.image.width / 2, top = t.y + 2 - t.image.height;
-    return cx + halfWide > left && cx - halfWide < left + t.image.width && cy + 8 > top && cy - tall < t.y; // things float lower in water
-  });
+// Given what stands there as [depth, left, right, top, bottom], worked out once for a place.
+const standingBoxes = () => treeMap.map((t) => [t.mx + t.my, t.x - t.image.width / 2, t.x + t.image.width / 2, t.y + 2 - t.image.height, t.y]);
+function openSpot([x, y], halfWide, tall, boxes) {
+  const cx = isoX(x + 0.5, y + 0.5), cy = isoY(x + 0.5, y + 0.5), depth = x + y + 1;
+  for (const b of boxes) {
+    if (b[0] > depth && cx + halfWide > b[1] && cx - halfWide < b[2] && cy + 8 > b[3] && cy - tall < b[4]) return false; // things float lower in water
+  }
+  return true;
 }
 let OPEN_SPOTS = { land: [], water: [], large: [] };
 
@@ -2969,10 +2979,11 @@ function enterPlace(name) {
   }
   openPathCells = null;
   decorThings = (SPOTS.decor || []).map(([sprite, x, y, facing]) => ({ word: { sprite, place: "home" }, x, y, facing, decor: true }));
+  const boxes = standingBoxes();
   OPEN_SPOTS = {
-    land: SPOTS.land.filter((s) => openSpot(s, 10, 20)),
-    water: SPOTS.water.filter((s) => openSpot(s, 10, 20)),
-    large: SPOTS.land.filter((s) => openSpot(s, 18, 36)),
+    land: SPOTS.land.filter((s) => openSpot(s, 10, 20, boxes)),
+    water: SPOTS.water.filter((s) => openSpot(s, 10, 20, boxes)),
+    large: SPOTS.land.filter((s) => openSpot(s, 18, 36, boxes)),
     // In a fixture, the rest of its own row is no obstacle; things are drawn in front of it.
     shelf: SPOTS.shelf || [],
     fridge: SPOTS.fridge || [],
@@ -3390,26 +3401,46 @@ async function limitSpikes(loop, loudness) {
   const ceiling = loudness * AMBIENCE_SPIKE;
   const channels = Array.from({ length: loop.numberOfChannels }, (_, c) => loop.getChannelData(c));
   const wanted = new Float32Array(loop.length);
-  for (let i = 0; i < loop.length; i++) {
-    if (i % SAMPLES_A_SLICE === 0) await breathe();
-    let peak = 0;
-    for (const channel of channels) peak = Math.max(peak, Math.abs(channel[i]));
-    wanted[i] = peak > ceiling ? ceiling / peak : 1;
+  // Plain loops over a slice at a time, a channel at a time: they are millions of samples.
+  const length = loop.length;
+  for (const channel of channels) for (let from = 0; from < length; from += SAMPLES_A_SLICE) {
+    await breathe();
+    for (let i = from, to = Math.min(length, from + SAMPLES_A_SLICE); i < to; i++) {
+      const size = Math.abs(channel[i]);
+      if (size > wanted[i]) wanted[i] = size;
+    }
+  }
+  for (let from = 0; from < length; from += SAMPLES_A_SLICE) {
+    await breathe();
+    for (let i = from, to = Math.min(length, from + SAMPLES_A_SLICE); i < to; i++) wanted[i] = wanted[i] > ceiling ? ceiling / wanted[i] : 1;
   }
   const ahead = Math.round(0.01 * loop.sampleRate);
   const recover = 1 / (0.25 * loop.sampleRate);
   // Backwards, so the turning down starts before the spike; then forwards, so it comes back slowly.
   let gain = 1;
-  for (let i = loop.length - 1; i >= 0; i--) {
-    if (i % SAMPLES_A_SLICE === 0) await breathe();
-    gain = Math.min(wanted[i], gain + 1 / ahead);
-    wanted[i] = gain;
+  const rise = 1 / ahead;
+  for (let to = length; to > 0; to -= SAMPLES_A_SLICE) {
+    await breathe();
+    let g = gain;
+    for (let i = to - 1, from = Math.max(0, to - SAMPLES_A_SLICE); i >= from; i--) {
+      g += rise;
+      if (wanted[i] < g) g = wanted[i];
+      wanted[i] = g;
+    }
+    gain = g;
   }
   gain = 1;
-  for (let i = 0; i < loop.length; i++) {
-    if (i % SAMPLES_A_SLICE === 0) await breathe();
-    gain = Math.min(wanted[i], gain + recover);
-    for (const channel of channels) channel[i] *= gain;
+  for (let from = 0; from < length; from += SAMPLES_A_SLICE) {
+    await breathe();
+    const to = Math.min(length, from + SAMPLES_A_SLICE);
+    let g = gain;
+    for (let i = from; i < to; i++) {
+      g += recover;
+      if (wanted[i] < g) g = wanted[i];
+      wanted[i] = g;
+    }
+    gain = g;
+    for (const channel of channels) for (let i = from; i < to; i++) channel[i] *= wanted[i];
   }
 }
 
@@ -3434,14 +3465,23 @@ async function blendedLoop(buffer) {
   return { loop, loudness };
 }
 
+// The last place's loop is kept, as the next round is often in the same place: making it again took 0.9 s of each forest round's loading
+// on a OnePlus Nord N10. Only one, as a loop is some tens of megabytes.
+let keptLoop = null;
+
 async function playTrack(run, place) {
   try {
-    const response = await fetch(`audio/ambience/${place}.mp3`);
-    if (!response.ok) throw new Error(response.status);
-    const decoded = await sound.decodeAudioData(await response.arrayBuffer());
-    if (run !== ambienceRun) return;
-    const { loop, loudness } = await blendedLoop(decoded);
-    if (run !== ambienceRun) return;
+    if (keptLoop?.place !== place) {
+      keptLoop = null;
+      const response = await fetch(`audio/ambience/${place}.mp3`);
+      if (!response.ok) throw new Error(response.status);
+      const decoded = await sound.decodeAudioData(await response.arrayBuffer());
+      if (run !== ambienceRun) return;
+      const made = await blendedLoop(decoded);
+      if (run !== ambienceRun) return;
+      keptLoop = { place, ...made };
+    }
+    const { loop, loudness } = keptLoop;
     const source = sound.createBufferSource();
     source.buffer = loop;
     source.loop = true;
@@ -5365,6 +5405,11 @@ function drawPreview(now) {
   }
 }
 
+// While a round is being set up, its guide covers the world (dark and blurred): drawn then only this often, as at the full rate it took
+// 1.3–2.2 s of a forest round's loading on a OnePlus Nord N10 (2026-12-03).
+const SETUP_DRAW_MS = 100;
+let drawnAt = 0;
+
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(now - last, 50));
@@ -5385,7 +5430,10 @@ function frame(now) {
   }
   const blown = me.running ? RUN.cloth : 1; // running blows the hem and hair much further back
   updateCloth(cloth, me.moveX * blown, me.moveY * blown, dt);
-  draw(now);
+  if (!(roundLoading && settingUp && settingUp === preparing) || now - drawnAt >= SETUP_DRAW_MS) {
+    drawnAt = now;
+    draw(now);
+  }
   drawPreview(now);
   requestAnimationFrame(frame);
 }
