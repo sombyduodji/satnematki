@@ -1476,13 +1476,15 @@ async function prepareTurning(sprite) {
 // Standing, a tail swishes now and then: a few pictures back and forth, each animal keeping its own time.
 const SWISH_MS = 170, SWISH_EVERY = 34;
 // The game asks for a wingbeat as one of two pictures. Where the sheet has more, they run through in their order, and big birds beat slower.
-const BEAT_FRAME_MS = 31, BIG_BEAT_FRAME_MS = 53, FLUTTER_FRAME_MS = 58;
+const STEP_FRAME_MS = 95, BEAT_FRAME_MS = 31, BIG_BEAT_FRAME_MS = 53, FLUTTER_FRAME_MS = 58;
 const BIG_BIRDS = new Set(["goaskin", "njukca", "beahceloddi", "goahppil", "cuonja"]);
 function swishFrame(sprite, frame) {
   const { frames } = window.MAHTTE_ANIMALS[sprite] ?? window.MAHTTE_ANIMALS[`beana-${dogBreed}`];
   const time = performance.now() + sprite.length * 47;
   if (frames.includes(40)) return 40 + Math.floor(time / FLUTTER_FRAME_MS) % 6;
   if (frames.includes(30) && (frame === 3 || frame === 4)) return 30 + Math.floor(time / (BIG_BIRDS.has(sprite) ? BIG_BEAT_FRAME_MS : BEAT_FRAME_MS)) % 8;
+  // A person's walk is asked for as one of two pictures too, and has four.
+  if (sprite.startsWith("person_") && (frame === 1 || frame === 2)) return 20 + Math.floor(time / STEP_FRAME_MS) % 4;
   const [one, other] = frames.includes(8) ? [8, 9] : frames.includes(6) ? [5, 6] : [];
   if (frame !== 0 || !one) return frame;
   const beat = Math.floor((performance.now() + sprite.charCodeAt(0) * 907 + sprite.length * 311) / SWISH_MS) % SWISH_EVERY;
