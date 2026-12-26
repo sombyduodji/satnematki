@@ -39,30 +39,11 @@ function pauseKey(event) {
   return true;
 }
 
-function openPause() {
-  if (pauseOpen() || !canPause()) return;
+// The graphics: which way it draws (a page reload, asked first by src/gl/panel.js), the effects on the GPU, the counter. Here and on
+// the main menu's settings page.
+function graphicsChoices() {
   const t = pauseText();
-  pauseWasPaused = paused;
-  paused = true;
-  held.clear();
-  me.route = [];
-  me.goal = null;
-  const page = document.createElement("div");
-  page.id = "pause";
-  page.setAttribute("role", "dialog");
-  page.setAttribute("aria-label", t.title);
-  const panel = document.createElement("div");
-  panel.className = "panel";
-  panel.innerHTML = `<h2>⏸ ${t.title}</h2>
-    <div class="actions">
-      <button class="resume">▶ ${t.resume}</button>
-      <button class="restart">↻ ${t.restart}</button>
-      <button class="to-menu">🏠 ${TEXT.mainMenu}</button>
-    </div>
-    <h3>${t.graphics}</h3>
-    <div class="graphics"></div>`;
-  // The graphics: which way it draws (a page reload, asked first by src/gl/panel.js), the effects on the GPU, the counter.
-  const graphics = panel.querySelector(".graphics");
+  const choices = [];
   const way = document.createElement("div");
   way.className = "segments";
   for (const [gpu, label] of [[true, t.gpu], [false, t.basic]]) {
@@ -75,7 +56,7 @@ function openPause() {
     });
     way.append(button);
   }
-  graphics.append(way);
+  choices.push(way);
   const quality = document.getElementById("gl-quality");
   if (ctx.gpu && quality) {
     const effects = document.createElement("div");
@@ -94,7 +75,7 @@ function openPause() {
       effects.append(button);
       queueMicrotask(show);
     });
-    graphics.append(effects);
+    choices.push(effects);
   }
   // On a touch screen the zoom is here rather than in the corner, where the thumbs would hit it.
   const zooms = [...document.querySelectorAll("#zoom button")].filter((b) => !b.hidden);
@@ -112,12 +93,38 @@ function openPause() {
       });
       zoom.append(button);
     }
-    graphics.prepend(zoom);
+    choices.unshift(zoom);
   }
   const perf = document.getElementById("perf-toggle");
   if (perf) {
-    graphics.append(menuSwitch("perf", "📊", t.perf, perf.getAttribute("aria-pressed") === "true", TEXT.on, TEXT.off, () => perf.click()));
+    choices.push(menuSwitch("perf", "speed", t.perf, perf.getAttribute("aria-pressed") === "true", TEXT.on, TEXT.off, () => perf.click()));
   }
+  return choices;
+}
+
+function openPause() {
+  if (pauseOpen() || !canPause()) return;
+  const t = pauseText();
+  pauseWasPaused = paused;
+  paused = true;
+  held.clear();
+  me.route = [];
+  me.goal = null;
+  const page = document.createElement("div");
+  page.id = "pause";
+  page.setAttribute("role", "dialog");
+  page.setAttribute("aria-label", t.title);
+  const panel = document.createElement("div");
+  panel.className = "panel";
+  panel.innerHTML = `<h2>${t.title}</h2>
+    <div class="actions">
+      <button class="resume">${t.resume}</button>
+      <button class="restart">${t.restart}</button>
+      <button class="to-menu">${TEXT.mainMenu}</button>
+    </div>
+    <h3>${t.graphics}</h3>
+    <div class="graphics"></div>`;
+  panel.querySelector(".graphics").append(...graphicsChoices());
   page.append(panel);
   document.body.append(page);
   panel.querySelector(".resume").addEventListener("click", () => closePause(true));

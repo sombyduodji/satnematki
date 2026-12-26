@@ -10,7 +10,7 @@ The characters are 3D models, looked at pixel by pixel and lit in three flat ban
 | `base/<gákti>-<boy\|girl>-views.png` | each view of the character: front, lower right, side, upper right and back |
 | `base/hair-options.png` | every hair choice on the first gákti |
 | `base/animations-<boy\|girl>.png` | the plain animations |
-| `sprites/<gákti>-<gender>-<style>.png` | the 36 sprite sheets the game uses |
+| `sprites/<gákti>-<gender>-<style>.png` | the 36 sprite sheets, used where the GPU can't draw the character live (`src/gl/live.js`) |
 | `mouths.js` | where the mouth is in each frame, for opening it while the character talks |
 
 Hair and irises in a sheet are in key colours, which the game swaps for the player's choice as it loads the sheet: `HAIR_RAMPS` and `EYE_RAMPS` in `src/game.js`.

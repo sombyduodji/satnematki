@@ -1174,7 +1174,7 @@ function keepItSmooth(now) {
     // Half the size if it divides evenly, as each pixel then is exactly two of the screen's.
     mostDetail = screenStep && screenStep % 2 === 0 && CANVAS_DETAIL > screenStep / 2 ? screenStep / 2 : CANVAS_DETAIL === 3 ? 2 : Math.max(2, CANVAS_DETAIL - 1);
     fitCanvas();
-  }
+  } else if (settingUp === 0) unpackedSheets.clear(); // the animals' pictures are cut, and at this size they stay
   smoothFrom = now;
   smoothFrames = 0;
 }
@@ -1365,8 +1365,8 @@ function pumpFinePictures() {
 // Animals made ahead by tools/make_animals.py. They're sharp from the start, and the game needn't draw them.
 const BAKED_DETAIL = 4;
 const bakedSheets = new Map();
-// The sheets of this round's animals, unpacked and kept by the CPU, for the GPU path to cut its pictures from: from the PNG itself the
-// browser at times unpacked the whole sheet again for each picture (16 ms on a OnePlus Nord N10). Only one round's are kept.
+// Sheets unpacked and kept by the CPU while their pictures are cut from them: from the PNG itself the browser at times unpacked the whole
+// sheet again for each picture (16 ms on a OnePlus Nord N10). Let go in keepItSmooth(), once the pictures needn't be cut anew at a smaller size.
 const unpackedSheets = new Map();
 function unpackSheet(sprite) {
   const sheet = bakedSheets.get(sprite);
@@ -1382,17 +1382,41 @@ const chooseDogBreed = () => { const breeds = Object.keys(DOG_BREEDS); dogBreed 
 function askForSheet(sprite) {
   if (window.MAHTTE_ANIMALS?.[sprite] && !bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new Image()), { src: `art/animals/${sprite}.png` }));
 }
+// What isn't see-through in a picture, as x, y, w, h, or null if all of it is.
+function opaqueBox({ data, width, height }) {
+  let x0 = width, y0 = height, x1 = -1, y1 = -1;
+  for (let row = 0; row < height; row++) {
+    const base = row * width * 4;
+    for (let col = 0; col < width; col++) {
+      if (!data[base + col * 4 + 3]) continue;
+      if (col < x0) x0 = col;
+      if (col > x1) x1 = col;
+      if (row < y0) y0 = row;
+      y1 = row;
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+// Where one picture is in its sheet, x, y, w and h, and where it belongs in the box that all of the sheet's pictures fit in. Many-posed
+// animals are packed close, each cut to what shows (packed() in tools/make_animals.py); the others stand in rows and columns.
+function sheetCell({ frames, cells, w, h }, row, column) {
+  if (!cells) return [column * w, row * h, w, h, 0, 0];
+  const at = (row * frames.length + column) * 6;
+  return cells.slice(at, at + 6);
+}
 function bakedAnimal(sprite, facing, frame) {
   askForSheet(sprite);
   const sheet = bakedSheets.get(sprite);
   if (!sheet?.complete || !sheet.naturalWidth) return null;
-  const { frames, rows, x, y, w, h } = window.MAHTTE_ANIMALS[sprite];
+  const info = window.MAHTTE_ANIMALS[sprite], { frames, rows } = info;
   const column = Math.max(0, frames.indexOf(frame));
   const key = `baked/${sprite}/${facing}/${frames[column]}/${CANVAS_DETAIL}`;
   if (!modelImages.has(key)) {
     const c = document.createElement("canvas");
-    // People come in many pictures, so each only as big as it needs to be. Others are looked at by where they are in the whole picture.
-    const tight = sprite.startsWith("person_") || sprite.startsWith("carried_");
+    // People and animals come in many pictures, so each only as big as it needs to be. Others are looked at by where they are in the whole picture.
+    const tight = !!info.cells || sprite.startsWith("person_") || sprite.startsWith("carried_");
+    const [fromX, fromY, w, h, inX, inY] = sheetCell(info, facing % rows, column);
+    const x = info.x + inX, y = info.y + inY;
     // Only as fine as the screen will show, so that it's copied rather than scaled every time it's drawn.
     const scale = CANVAS_DETAIL / BAKED_DETAIL;
     c.width = tight ? Math.ceil(w * scale) : 120 * CANVAS_DETAIL;
@@ -1402,27 +1426,63 @@ function bakedAnimal(sprite, facing, frame) {
       c.offsetX = Math.round((x / BAKED_DETAIL) * CANVAS_DETAIL) / CANVAS_DETAIL;
       c.offsetY = Math.round((y / BAKED_DETAIL) * CANVAS_DETAIL) / CANVAS_DETAIL;
     }
-    c.redraw = (g, from = sheet) => {
-      g.imageSmoothingQuality = "high";
-      g.drawImage(from, column * w, (facing % rows) * h, w, h, tight ? 0 : Math.round(x * scale), tight ? 0 : Math.round(y * scale), Math.ceil(w * scale), Math.ceil(h * scale));
-    };
-    c.redraw(c.getContext("2d", READ_BACK));
-    c.sprite = sprite; // the GPU path draws it once more as it packs the picture (trimmed in src/gl/gl2d.js), from unpackedSheets
+    if (info.cells) unpackSheet(sprite);
+    // Measured below and sent to the GPU later: kept by the CPU for that, as each look at a GPU canvas waited ~10 ms (OnePlus Nord N10).
+    const g = c.getContext("2d", info.cells && ctx.gpu ? { willReadFrequently: true } : READ_BACK);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(unpackedSheets.get(sprite) ?? sheet, fromX, fromY, w, h, tight ? 0 : Math.round(x * scale), tight ? 0 : Math.round(y * scale), Math.ceil(w * scale), Math.ceil(h * scale));
+    if (info.cells && ctx.gpu) c.trim = opaqueBox(g.getImageData(0, 0, c.width, c.height)); // so that the GPU gets it as it is, in play
     modelImages.set(key, c);
   }
   return modelImages.get(key);
 }
+// Something that turns smoothly, as the shop worker's trolley, has too many pictures to cut out one by one as it turns: that stopped a
+// phone for up to 0.38 s (OnePlus Nord N10, 2026-12-26). Its whole sheet is fitted to the screen as one picture instead, and drawn from.
+const TURN_GAP = 4; // empty pixels between its pictures, so that none shows at another's edge
+function turningSheet(sprite) {
+  askForSheet(sprite);
+  const sheet = bakedSheets.get(sprite);
+  if (!sheet?.complete || !sheet.naturalWidth) return null;
+  const key = `turning/${sprite}/${CANVAS_DETAIL}`;
+  let c = modelImages.get(key);
+  if (!c) {
+    const { frames, rows, w, h } = window.MAHTTE_ANIMALS[sprite], scale = CANVAS_DETAIL / BAKED_DETAIL;
+    const wide = Math.ceil(w * scale), high = Math.ceil(h * scale);
+    c = Object.assign(document.createElement("canvas"), { width: (wide + TURN_GAP) * frames.length, height: (high + TURN_GAP) * rows });
+    const g = c.getContext("2d", READ_BACK);
+    g.imageSmoothingQuality = "high";
+    for (let row = 0; row < rows; row++) for (let i = 0; i < frames.length; i++) g.drawImage(sheet, i * w, row * h, w, h, i * (wide + TURN_GAP), row * (high + TURN_GAP), wide, high);
+    Object.assign(c, { detail: CANVAS_DETAIL, wide, high });
+    modelImages.set(key, c);
+  }
+  c.usedAt = placesOpened;
+  return c;
+}
+function paintTurning(sprite, facing, frame, x, y) {
+  const c = turningSheet(sprite);
+  if (!c) return;
+  const { frames, x: left, y: top } = window.MAHTTE_ANIMALS[sprite], d = c.detail;
+  ctx.drawImage(c, frames.indexOf(frame) * (c.wide + TURN_GAP), facing * (c.high + TURN_GAP), c.wide, c.high,
+    x + Math.round((left / BAKED_DETAIL) * d) / d, y + Math.round((top / BAKED_DETAIL) * d) / d, c.wide / d, c.high / d);
+}
+// Made and sent to the GPU while a round loads.
+async function prepareTurning(sprite) {
+  askForSheet(sprite);
+  await bakedSheets.get(sprite)?.decode().catch(() => {});
+  const c = turningSheet(sprite);
+  if (c && ctx.gpu) ctx.entryFor(c, 0, 0, c.width, c.height);
+}
+
 // Standing, a tail swishes now and then: a few pictures back and forth, each animal keeping its own time.
 const SWISH_MS = 170, SWISH_EVERY = 34;
-// The game asks for a step or a wingbeat as one of two pictures. Where the sheet has more, they run through in their order, and big birds beat slower.
-const STEP_FRAME_MS = 95, BEAT_FRAME_MS = 62, BIG_BEAT_FRAME_MS = 105, FLUTTER_FRAME_MS = 58;
+// The game asks for a wingbeat as one of two pictures. Where the sheet has more, they run through in their order, and big birds beat slower.
+const BEAT_FRAME_MS = 31, BIG_BEAT_FRAME_MS = 53, FLUTTER_FRAME_MS = 58;
 const BIG_BIRDS = new Set(["goaskin", "njukca", "beahceloddi", "goahppil", "cuonja"]);
 function swishFrame(sprite, frame) {
   const { frames } = window.MAHTTE_ANIMALS[sprite] ?? window.MAHTTE_ANIMALS[`beana-${dogBreed}`];
   const time = performance.now() + sprite.length * 47;
   if (frames.includes(40)) return 40 + Math.floor(time / FLUTTER_FRAME_MS) % 6;
-  if (frames.includes(30) && (frame === 3 || frame === 4)) return 30 + Math.floor(time / (BIG_BIRDS.has(sprite) ? BIG_BEAT_FRAME_MS : BEAT_FRAME_MS)) % 4;
-  if (frames.includes(20) && (frame === 1 || frame === 2)) return 20 + Math.floor(time / STEP_FRAME_MS) % 4;
+  if (frames.includes(30) && (frame === 3 || frame === 4)) return 30 + Math.floor(time / (BIG_BIRDS.has(sprite) ? BIG_BEAT_FRAME_MS : BEAT_FRAME_MS)) % 8;
   const [one, other] = frames.includes(8) ? [8, 9] : frames.includes(6) ? [5, 6] : [];
   if (frame !== 0 || !one) return frame;
   const beat = Math.floor((performance.now() + sprite.charCodeAt(0) * 907 + sprite.length * 311) / SWISH_MS) % SWISH_EVERY;
@@ -1441,7 +1501,7 @@ let drawingWorld = false;
 function modelImage(sprite, facing, frame, headFacing = facing, colour) {
   // An owl's body is near enough round, so that turning all of it does for its head turning to look.
   const baked = bakedName(sprite, colour);
-  if (window.MAHTTE_ANIMALS?.[baked]) return bakedAnimal(baked, sprite === "jievjaskuolfi" ? headFacing : facing, swishFrame(baked, frame)) ?? (madeTiles() || (drawingWorld && !bakedFailed(baked)) ? NOTHING_YET : plainModelImage(sprite === "gumpe" || sprite === "geatki" || sprite === "albbas" ? "beana" : sprite, facing, frame, headFacing, colour));
+  if (window.MAHTTE_ANIMALS?.[baked]) return bakedAnimal(baked, sprite === "jievjaskuolfi" || sprite === "skuolfi" ? headFacing : facing, swishFrame(baked, frame)) ?? (madeTiles() || (drawingWorld && !bakedFailed(baked)) ? NOTHING_YET : plainModelImage(sprite === "gumpe" || sprite === "geatki" || sprite === "albbas" ? "beana" : sprite, facing, frame, headFacing, colour));
   if (viewDetail === 1) return plainModelImage(sprite, facing, frame, headFacing, colour);
   const key = `${sprite}/${facing}/${frame}/${headFacing}/${colour}/${viewDetail}`;
   if (!modelImages.has(key)) {
@@ -1927,9 +1987,11 @@ function drawWorldNow(now) {
       if (MODELS[o.word.sprite]) {
         const pose = animalPose(o, now);
         const bob = onWater ? Math.round(Math.sin((now + o.phase) / 520)) : 0;
+        // One whose feet stay where they're put moves as finely as the picture allows: in whole pixels of the world they'd shake.
+        const fine = pacesOf(o)?.walk ? CANVAS_DETAIL : 1, at = (v) => Math.round(v * fine) / fine;
         ctx.globalAlpha = o.fade ?? 1;
         if (ctx.gpu && !pose.lift && !onWater) ctx.casting = true; // standing on the ground, it has a shadow in the light
-        paintImage(modelImage(o.drawSprite ?? o.word.sprite, pose.facing, pose.frame, pose.head, o.word.colour), Math.round(cx) - MODEL_ANCHOR.x, Math.round(cy) - MODEL_ANCHOR.y - pose.lift - bob);
+        paintImage(modelImage(o.drawSprite ?? o.word.sprite, pose.facing, pose.frame, pose.head, o.word.colour), at(cx) - MODEL_ANCHOR.x, at(cy) - MODEL_ANCHOR.y - pose.lift - bob);
         if (pose.asleep) paintSleepZ(cx, cy, now, o.phase);
         ctx.globalAlpha = 1;
         return;
@@ -1978,7 +2040,8 @@ function drawWorldNow(now) {
         return;
       }
       if (ctx.gpu) ctx.casting = true; // the GPU lays their shadow in the light
-      paintImage(modelImage(thing.sprite, thing.facing, thing.frame, thing.facing, thing.carrying), cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
+      if (thing.turns) paintTurning(`${thing.sprite}-${thing.carrying}`, thing.facing, thing.frame, cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
+      else paintImage(modelImage(thing.sprite, thing.facing, thing.frame, thing.facing, thing.carrying), cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
       const carried = carriedImage(thing.sprite, thing.facing, thing.frame, thing.carrying);
       if (carried) paintImage(carried, cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
       ctx.globalAlpha = 1;
@@ -2048,6 +2111,11 @@ function drawWorldNow(now) {
   } else if (crouching && me.moving && !action) {
     sheet = sheetFor(look);
     row = CROUCH_WALK_ROWS + RUN_FACING[facingName];
+  } else if (crouching && !action && facingName !== "S") {
+    // Still, they stay turned the way they were: the picture of the crouched walk with the feet under them.
+    sheet = sheetFor(look);
+    row = CROUCH_WALK_ROWS + RUN_FACING[facingName];
+    frameCol = CROUCH_STILL_COLUMN;
   } else if (action || crouching) {
     sheet = sheetFor(look);
     [row, frameCol] = playerFrame(now);

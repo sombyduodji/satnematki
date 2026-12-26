@@ -6,11 +6,12 @@ const BOOK_STARS_AT = [3, 10, 25]; // finds for one, two and three stars
 const BOOK_TEXT = {
   fi: {
     title: "Sátnegirji",
+    chip: "Sanakirja",
     menu: (found, all) => `Sanakirjasi: ${found} / ${all} sanaa löydetty`,
     fresh: (n) => `${n} uutta!`,
     words: "sanaa",
     all: "Kaikki",
-    back: "← Päävalikko",
+    back: "Päävalikko",
     notYet: "vielä löytämättä",
     more: (n) => `+${n} sanaa vielä löytämättä – valitse paikka`,
     legend: "Kosketa sanaa, niin se liikkuu ja kuulet sen. ★ = löydetty 3 kertaa · ★★ = 10 kertaa · ★★★ = 25 kertaa. Harmaat sanat odottavat vielä löytäjäänsä.",
@@ -23,11 +24,12 @@ const BOOK_TEXT = {
   },
   nb: {
     title: "Sátnegirji",
+    chip: "Ordbok",
     menu: (found, all) => `Ordboka di: ${found} av ${all} ord funnet`,
     fresh: (n) => `${n} nye!`,
     words: "ord",
     all: "Alle",
-    back: "← Hovedmeny",
+    back: "Hovedmeny",
     notYet: "ikke funnet ennå",
     more: (n) => `+${n} ord ikke funnet ennå – velg et sted`,
     legend: "Trykk på et ord, så beveger det seg og du hører det. ★ = funnet 3 ganger · ★★ = 10 ganger · ★★★ = 25 ganger. De grå ordene venter fortsatt på å bli funnet.",
@@ -373,9 +375,9 @@ function bookButton() {
   const found = words.filter((w) => book[w.sprite]?.n).length;
   const unseen = words.filter((w) => book[w.sprite]?.n && !book[w.sprite].v).length;
   const button = document.createElement("button");
-  button.className = "wordbook-open";
-  button.innerHTML = `<span class="book-icon" aria-hidden="true">📖</span><span class="wb-text"><span class="title" lang="${SAMI_LANG}" translate="no">${t.title}</span>
-    <small>${t.menu(found, words.length)}</small></span>${unseen ? `<span class="new-badge">${t.fresh(unseen)}</span>` : ""}`;
+  button.className = "chip wordbook-open";
+  button.innerHTML = `${menuIcon("book")}<span>${t.chip} <em>${found} / ${words.length}</em></span>${unseen ? `<span class="new-badge">${t.fresh(unseen)}</span>` : ""}`;
+  button.setAttribute("aria-label", `${t.menu(found, words.length)}${unseen ? `, ${t.fresh(unseen)}` : ""}`);
   button.addEventListener("click", () => showBook("all"));
   return button;
 }
@@ -385,7 +387,7 @@ function showBook(tab = "all") {
   const t = bookText();
   document.body.classList.add("menu");
   showPrompt();
-  cardEl.className = "places";
+  cardEl.className = "places book";
   cardEl.innerHTML = "";
   const book = loadBook();
   const places = bookPlaces();
@@ -396,11 +398,12 @@ function showBook(tab = "all") {
   wrap.className = "wb";
   const back = document.createElement("button");
   back.id = "menu-back";
-  back.textContent = t.back;
+  back.className = "chip";
+  back.innerHTML = `${menuIcon("back")}<span>${t.back}</span>`;
   back.addEventListener("click", showPlaces);
   const head = document.createElement("div");
   head.className = "wb-head";
-  head.innerHTML = `<h2><span aria-hidden="true">📖</span> <span lang="${SAMI_LANG}" translate="no">${t.title}</span></h2><span class="sub">${found} / ${words.length} ${t.words}</span>
+  head.innerHTML = `<h2><span lang="${SAMI_LANG}" translate="no">${t.title}</span></h2><span class="sub">${found} / ${words.length} ${t.words}</span>
     <span class="wb-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${words.length}" aria-valuenow="${found}"><i></i></span>`;
   // Set here rather than in the markup, as the pages' security policy allows no styles written into it.
   head.querySelector(".wb-bar i").style.width = `${words.length ? (100 * found) / words.length : 0}%`;
@@ -449,7 +452,8 @@ function showBook(tab = "all") {
   const legend = document.createElement("p");
   legend.className = "wb-legend";
   legend.textContent = t.legend;
-  wrap.append(back, head, tabs, grid, legend);
+  head.prepend(back);
+  wrap.append(head, tabs, grid, legend);
   cardEl.append(wrap);
   // Seen now: they stay marked new on this page, not the next time.
   let changed = false;
@@ -464,9 +468,10 @@ function showBook(tab = "all") {
 // and the voice says "Dát lea …". Touching the animal plays it again. A thing with no moves of its own bounces instead.
 
 // The moves, from what the sheet holds: standing (0), a tail wagged (5, 6, the dog) or swished (8, 9), pecking (5, the birds),
-// a gallop (10, 11), head down to graze (13), a hop (1), four steps of a walk (20–23), a wingbeat (30–33) and a flutter (40–45).
+// head down to graze (13), a wingbeat (30–37), a flutter (40–45), and a walk, a run and a hop, each as its first picture and how many.
 // Each step is a picture, the way it faces (row 0 and 1 both face the player, 2 and 3 away), how long, and how high a hop or flight.
-function bookMoves(frames, rows) {
+function bookMoves({ frames, rows, walk, run, hop }) {
+  const all = ([first, count]) => Array.from({ length: count }, (_, i) => first + i);
   const has = (f) => frames.includes(f);
   const steps = [];
   const add = (f, r, ms, up = 0) => steps.push({ f, r: r % rows, ms, up });
@@ -485,12 +490,12 @@ function bookMoves(frames, rows) {
     if (has(5) && has(6)) wag(other, 4);
     add(0, 0, 400);
   }
-  if (has(20)) for (let k = 0; k < 2; k++) for (const f of [20, 21, 22, 23]) add(f, 0, 110);
-  if (has(10) && has(11)) for (let k = 0; k < 2; k++) { add(10, other, 120, 6); add(11, other, 120, 6); }
+  if (walk) for (let k = 0; k < 2; k++) for (const f of all(walk)) add(f, 0, 900 / walk[1]);
+  if (run) for (let k = 0; k < 3; k++) for (const f of all(run)) add(f, other, 420 / run[1]);
   if (has(13)) { add(13, 0, 1000); add(0, 0, 300); }
   if (has(5) && !has(6)) for (let k = 0; k < 3; k++) { add(5, 0, 180); add(0, 0, 160); }
-  if (has(30)) { for (let k = 0; k < 4; k++) for (const f of [30, 31, 32, 33]) add(f, 0, 70, 36); add(0, 0, 300); }
-  if (has(1)) for (let k = 0; k < 3; k++) { add(1, k % 2 ? other : 0, 260, 22); add(0, k % 2 ? other : 0, 180); }
+  if (has(30)) { for (let k = 0; k < 4; k++) for (const f of [30, 31, 32, 33, 34, 35, 36, 37]) add(f, 0, 35, 28); add(0, 0, 300); }
+  if (hop) for (let k = 0; k < 3; k++) { for (const f of all(hop)) add(f, k % 2 ? other : 0, 60, 22); add(0, k % 2 ? other : 0, 180); }
   if (frames.length === 1 && rows > 1) for (const r of [1, 2, 3, 0]) add(0, r, 280, 6); // a thing turns round once
   add(0, 0, 600);
   return steps;
@@ -517,7 +522,7 @@ function bookAnimation(word, entry) {
   canvasEl.width = Math.round(info.w * scale);
   canvasEl.height = Math.round(info.h * scale + pad);
   const g = canvasEl.getContext("2d");
-  const steps = bookMoves(info.frames, info.rows);
+  const steps = bookMoves(info);
   const total = steps.reduce((sum, step) => sum + step.ms, 0);
   let started = null, frame = 0;
   const draw = (now) => {
@@ -549,7 +554,8 @@ function bookAnimation(word, entry) {
       g.ellipse(canvasEl.width / 2, ground - 4, canvasEl.width * (0.3 - up / 600), 8, 0, 0, Math.PI * 2);
       g.fill();
       g.imageSmoothingQuality = "high";
-      g.drawImage(sheet, column * info.w, step.r * info.h, info.w, info.h, 0, ground - info.h * scale - up, info.w * scale, info.h * scale);
+      const [x, y, w, h, inX, inY] = sheetCell(info, step.r, column);
+      g.drawImage(sheet, x, y, w, h, inX * scale, ground - (info.h - inY) * scale - up, w * scale, h * scale);
     }
     if (now - started < total + 100 || !sheet.complete) frame = requestAnimationFrame(draw);
   };

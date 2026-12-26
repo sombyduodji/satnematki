@@ -12,7 +12,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="art/icon/favicon-32.png">
 <link rel="icon" type="image/png" sizes="48x48" href="art/icon/favicon-48.png">
 <link rel="apple-touch-icon" href="art/icon/apple-touch-icon.png">
-<meta name="theme-color" content="#0d3f8f">
+<meta name="theme-color" content="#10271f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Sátnemátki">
@@ -21,98 +21,67 @@
 <script src="src/site-lang.js"></script>
 </head>
 <body>
-<div class="stripe"></div>
-<header class="hero">
-  <div class="lang-switch" role="group" aria-label="Kieli / Språk">
-    <button class="flag flag-fi" data-set-lang="fi" title="Suomi" aria-label="Suomi"></button>
-    <button class="flag flag-nb" data-set-lang="nb" title="Norsk" aria-label="Norsk"></button>
+<div class="hero">
+  <img class="forest pixels" src="art/menu/metsa-iso.webp" width="1566" height="894" alt="">
+  <header>
+    <span class="logo" lang="se" translate="no">Sátnemátki</span>
+    <nav data-lang="fi"><a href="#how-fi">Näin pelaat</a><a href="#adults-fi">Aikuisille</a></nav>
+    <nav data-lang="nb" lang="nb"><a href="#how-nb">Slik spiller du</a><a href="#adults-nb">For voksne</a></nav>
+    <div class="languages" role="group" aria-label="Kieli / Språk">
+      <button data-set-lang="fi" lang="fi">Suomi</button>
+      <button data-set-lang="nb" lang="nb">Norsk</button>
+    </div>
+  </header>
+  <div class="say" data-lang="fi">
+    <h1>Löydä saamen sanat metsästä, kaupasta ja koulusta</h1>
+    <p class="lead">Pohjoissaamen sanapeli lapsille. Kuuntele sana, etsi se ja ota se mukaasi.</p>
+    <a class="play" href="peli.html">Pelaa</a>
+    <p class="free">Maksuton. Toimii selaimessa ilman asennusta.</p>
   </div>
-  <div class="hero-text" data-lang="fi">
-    <h1 lang="se" translate="no">Sátnemátki <small>v0.5.4.6</small></h1>
-    <p class="lead">Pohjoissaamen sanapeli lapsille. Nimi tarkoittaa <em>sanamatkaa</em>: kuljet hahmollasi kodissa, metsässä ja kaupassa ja etsit sen, mitä saamenkielinen sana tarkoittaa.</p>
-    <a class="play" href="peli.html">Pelaa selaimessa</a>
-    <p class="fine">Maksuton. Ei rekisteröitymistä eikä asennusta. Toimii tietokoneella ja puhelimessa.</p>
+  <p class="bubble" data-lang="fi"><b lang="se" translate="no">Dát lea rieban.</b> Tämä on kettu.</p>
+  <div class="say" data-lang="nb" lang="nb">
+    <h1>Finn de samiske ordene i skog, butikk og skole</h1>
+    <p class="lead">Et nordsamisk ordspill for barn. Hør ordet, finn det og ta det med deg.</p>
+    <a class="play" href="peli.html">Spill</a>
+    <p class="free">Gratis. Fungerer i nettleseren uten installasjon.</p>
   </div>
-  <div class="hero-text" data-lang="nb" lang="nb">
-    <h1 lang="se" translate="no">Sátnemátki <small>v0.5.4.6</small></h1>
-    <p class="lead">Et nordsamisk ordspill for barn. Navnet betyr <em>ordreise</em>: du går rundt med figuren din hjemme, i skogen og i butikken og finner det et samisk ord betyr.</p>
-    <a class="play" href="peli.html">Spill i nettleseren</a>
-    <p class="fine">Gratis. Ingen registrering og ingen installasjon. Fungerer på datamaskin og mobil.</p>
-  </div>
-  <img class="hero-picture" src="art/site/kierros.png" data-src-nb="art/site/kierros-nb.png" width="560" height="380" alt="Metsässä hahmo on juuri löytänyt lehmän. Puhekuplassa lukee saameksi ja suomeksi, että vastaus oli oikein, ja alhaalla kortissa on lehmän kuva ja sana gussa." data-alt-nb="I skogen har figuren nettopp funnet ei ku. I snakkeboblen står det på samisk og norsk at svaret var riktig, og nederst viser et kort et bilde av kua og ordet gussa.">
-</header>
-
+  <p class="bubble" data-lang="nb" lang="nb"><b lang="se" translate="no">Dát lea rieban.</b> Dette er en rev.</p>
+</div>
+<div data-lang="fi">
 <main>
-  <div data-lang="fi">
-  <aside class="warning" aria-label="Varoitus käännöksistä">
-    <h2>Käännökset ovat konetekoisia, eikä niitä ole tarkistettu</h2>
-    <p>Kaikki pelin käännökset ja saamenkieliset lauseet on tehty koneellisesti, eikä kukaan ole tarkistanut niitä. Niissä voi olla virheitä, joten älä käytä peliä vielä kielen oppimisen ainoana lähteenä.</p>
-  </aside>
-
-  <aside class="demo" aria-label="Tärkeä huomautus">
-    <h2>Tämä on vain teknologiademo</h2>
-    <p>Ominaisuudet ja pelattavuus voivat vielä muuttua paljon mahdollista lopullista versiota varten, eikä lopullisesta versiosta ole päätetty.</p>
-  </aside>
-
-  <section>
-    <h2>Idea</h2>
-    <p>Sátnemátki kokeilee, voisiko pohjoissaamen sanoja oppia liikkumalla tutuissa paikoissa ja kokeilemalla rauhassa. Sitä ei voi hävitä, eikä lukemaan tarvitse osata sujuvasti, koska hahmo sanoo sanat myös ääneen.</p>
-    <ol class="steps">
-      <li><strong>Peli antaa sanan.</strong> Ylhäällä lukee esimerkiksi <span lang="se" translate="no">Etsi: <b>eadni</b></span>.</li>
-      <li><strong>Mene sen luo ja ota se.</strong> Kulje hahmollasi sen luo, joka mielestäsi sopii, ja paina E tai puhelimessa Ota-painiketta. Kahden väärän arvauksen jälkeen ylhäällä näkyy etsittävän varjo.</li>
-      <li><strong>Kuule ja näe, mikä se oli.</strong> Väärästäkin arvauksesta oppii, koska hahmo pysähtyy hetkeksi ja kertoo, mikä se oli.</li>
+  <p class="demo"><b>Tekninen demo.</b> Käännökset ja saamenkieliset lauseet on tehty koneellisesti, eikä niitä ole tarkistettu.</p>
+  <section class="places">
+    <h2>Paikat</h2>
+    <ul>
+      <li><img src="art/menu/metsa.webp" width="780" height="520" alt="" loading="lazy"><h3>Metsä</h3><p>Eläimiä poroista kotkiin. Nukkuvien luo hiivitään.</p></li>
+      <li><img src="art/menu/kauppa.webp" width="780" height="520" alt="" loading="lazy"><h3>Ruokakauppa</h3><p>Kori, ostoslista ja kassa. 43 ruokaa.</p></li>
+      <li><img src="art/menu/koulu.webp" width="780" height="520" alt="" loading="lazy"><h3>Koulu</h3><p>Numerot 0–100, pulpeteilta ja oppitunneilla.</p></li>
+    </ul>
+  </section>
+  <section class="how" id="how-fi">
+    <h2>Näin pelaat</h2>
+    <ol>
+      <li><div class="pic"><div class="ask">Etsi <b lang="se" translate="no">boazu</b></div></div><h3>Kuuntele sana</h3><p>Hahmo sanoo sen ääneen, joten sujuvaa lukutaitoa ei tarvita.</p></li>
+      <li><div class="pic"><img class="pixels" src="art/menu/mahtte.png" width="70" height="116" alt=""><img src="art/menu/boazu.png" width="151" height="116" alt=""></div><h3>Etsi ja ota</h3><p>Kulje sen luo, joka mielestäsi sopii.</p></li>
+      <li><div class="pic"><div class="word"><img src="art/menu/boazu.png" width="109" height="84" alt=""><span><b lang="se" translate="no">boazu</b>poro</span></div></div><h3>Kerää sanakirjaasi</h3><p>Väärästä arvauksesta ei menetä mitään.</p></li>
     </ol>
   </section>
-
-  <section>
-    <h2>Uusimmat lisäykset</h2>
-    <p>Versio 0.4 tuo pelaajalle oman sanakirjan, uuden ulkoasun ja ohjaimet puhelimeen. Metsä, Ruokakauppa ja Koulu ovat valmiimpia paikkoja, ja muita kannattaa toistaiseksi kokeilla vain vikojen etsimiseen.</p>
-    <div class="places showcase">
-      <figure><img src="art/site/sanakirja.png" width="280" height="190" alt="Sátnegirji-sanakirjan Metsä-sivu: löydetyt eläimet kuvineen, saamenkielinen sana ja suomennos, ja tähdet sen mukaan, montako kertaa sana on löydetty." loading="lazy"><figcaption><b>Sátnegirji</b> Jokainen löydetty sana tallentuu omaan sanakirjaan. Usein löydetty sana saa tähtiä.</figcaption></figure>
-      <figure><img src="art/site/sanasivu.png" width="280" height="190" alt="Sanakirjassa auki koira-sanan sivu: koira liikkuu, ja alla lukee beana, koira ja monikko beatnagat." loading="lazy"><figcaption><b>Sana elää</b> Sanaa koskettamalla eläin liikkuu, heiluttaa häntää tai lentää, ja ääni sanoo sanan.</figcaption></figure>
-      <figure><img src="art/site/mitali.png" width="280" height="190" alt="Kierroksen loppu: kultamitali, aika, kierroksella löydetyt sanat kuvineen ja uudet sanat merkittyinä." loading="lazy"><figcaption><b>Mitalit</b> Kierroksen lopussa näkyvät löydetyt sanat, ja parhaista ajoista saa kulta-, hopea- tai pronssimitalin.</figcaption></figure>
-      <figure><img src="art/site/puhelin.png" width="280" height="190" alt="Puhelin vaakatasossa: Ruokakauppa, vasemmalla tatti ja oikealla pyöreät painikkeet." loading="lazy"><figcaption><b>Puhelimessa</b> Tatti ja painikkeet kuin peleissä. Pelin voi lisätä aloitusnäyttöön omana kuvakkeenaan.</figcaption></figure>
-    </div>
-  </section>
-
-  <section>
-    <h2>Paikat</h2>
-    <h3>Pelattava demo</h3>
-    <div class="places">
-      <figure><img src="art/site/elaimet.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Metsä</b> Metsässä liikkuu 23 eläintä poroista kotkiin. Jotkin nukkuvat, ja niiden luo hiivitään.</figcaption></figure>
-      <figure><img src="art/site/kauppa.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Ruokakauppa</b> Kori, ostoslista, kassa ja ovi kahdella tasolla: 43 ruokaa.</figcaption></figure>
-      <figure><img src="art/site/luokka.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Koulu</b> Opettele numerot pulpeteilta, ja oppitunneilla kirjoita luvut 0–100 numeroin tai sanoin.</figcaption></figure>
-    </div>
-    <h3>Keskeneräiset paikat</h3>
-    <p class="note">Näitä voi kokeilla tietokoneella. Puhelimessa näkyvät vain yllä olevat kolme paikkaa.</p>
-    <div class="places small">
-      <figure><img src="art/site/koti.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Koti</b> Viisi huonetta, huonekalut ja perhe: 24 sanaa.</figcaption></figure>
-      <figure><img src="art/site/parkkipaikka.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Parkkipaikka</b> Ajoneuvot ja värit kolmella tasolla.</figcaption></figure>
-      <figure><img src="art/site/kirjasto.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Kirjasto</b> Kirjat, kynät ja vihot kolmella tasolla.</figcaption></figure>
-      <figure><img src="art/site/rautakauppa.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Rautakauppa</b> Työkalut, kalastustarvikkeet ja vaatteet: 28 tavaraa.</figcaption></figure>
-      <figure class="soon"><img src="art/site/laavu.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Laavu</b> Tulossa myöhemmin: rauhallinen ilta nuotiolla koiran kanssa.</figcaption></figure>
-    </div>
-  </section>
-
-  <section>
-    <h2>Mitä pelissä harjoitellaan</h2>
-    <ul class="points">
-      <li><strong>Sanasto arjesta.</strong> Perhe, koti, eläimet, ruoka, ajoneuvot, koulutavarat ja numerot.</li>
-      <li><strong>Sanan kuuleminen ja lukeminen yhdessä.</strong> Jokainen sana näkyy ja kuuluu, ja suomennos on vieressä.</li>
-      <li><strong>Kielioppia askel kerrallaan.</strong> Väri liitetään sanaan ensin perusmuodossa (<span lang="se" translate="no">biila: vielgat</span>) ja sitten sanan edessä (<span lang="se" translate="no">vilges biila</span>).</li>
-      <li><strong>Monikko.</strong> Sanakortti näyttää myös monikon, esimerkiksi <span lang="se" translate="no">eadni – eatnit</span>.</li>
-      <li><strong>Lyhyet lauseet.</strong> <span lang="se" translate="no">Dát lea girji. Son lea eadni.</span></li>
-      <li><strong>Oma sanakirja.</strong> Löydetyt sanat jäävät talteen, ja niitä voi kuunnella uudelleen. Tähdet näyttävät, mitkä sanat ovat jo tuttuja.</li>
-      <li><strong>Kokeilemalla oppiminen.</strong> Väärästä valinnasta ei menetä mitään, vain hetken aikaa. Jos haluaa haastetta, kello ottaa aikaa ja parhaat ajat jäävät muistiin.</li>
-    </ul>
-    <p class="note">Nämä ovat pelin tavoitteita. Oppimisvaikutusta ei ole tutkittu.</p>
-  </section>
-
-  <section>
-    <h2>Näin pelaat</h2>
-    <div class="howto">
+</main>
+<section class="partner" id="partner-fi">
+  <div class="wrap">
+    <div class="pics"><img class="pixels" src="art/menu/mahtte.png" width="70" height="116" alt=""><img src="art/menu/boazu.png" width="151" height="116" alt=""></div>
+    <div><h2>Etsin yhteistyökumppania</h2><p>Peli on vielä demo, ja haluan tehdä siitä oikeasti hyödyllisen saamea oppiville lapsille. Siihen tarvitaan ihmisiä, jotka tuntevat lapset ja kielen: opettajia, kielipesiä, vanhempia ja saamen kielen osaajia.</p><ul><li>Kokeile peliä lasten kanssa ja kerro, mikä toimii</li><li>Tarkista sanoja ja lauseita</li><li>Ehdota, mitä seuraavaksi opitaan</li></ul></div>
+    <a class="play" href="mailto:satni@somby.fi?subject=S%C3%A1tnem%C3%A1tki">Ota yhteyttä</a>
+  </div>
+</section>
+<section class="adults" id="adults-fi">
+  <div class="wrap">
+    <div class="intro"><h2>Aikuisille</h2><p>Pelissä ei ole mainoksia, seurantaa eikä käyttäjätilejä. Nimi, hahmo, sanakirja ja parhaat ajat tallentuvat vain omaan selaimeesi, eikä niitä lähetetä minnekään.</p></div>
+    <div class="more">
+<details><summary>Ohjaimet</summary><div>
+<div class="howto">
       <div class="device">
-        <h3>💻 Tietokoneella</h3>
+        <h3>Tietokoneella</h3>
         <dl class="controls">
           <div><dt>Liiku</dt><dd>Nuolet tai WASD, tai napsauta maailmaa</dd></div>
           <div><dt>Juokse</dt><dd>Shift pohjassa</dd></div>
@@ -123,7 +92,7 @@
         </dl>
       </div>
       <div class="device">
-        <h3>📱 Puhelimessa ja tabletissa</h3>
+        <h3>Puhelimessa ja tabletissa</h3>
         <dl class="controls">
           <div><dt>Liiku</dt><dd>Tatti vasemmalla. Reunaan asti työnnettynä juokset</dd></div>
           <div><dt>Ota</dt><dd>Iso painike oikealla. Se näyttää, mikä on lähellä</dd></div>
@@ -133,28 +102,46 @@
         <p class="note">Käännä puhelin vaakatasoon. Selaimen valikosta pelin voi lisätä aloitusnäyttöön, jolloin se aukeaa koko näytölle.</p>
       </div>
     </div>
-    <p class="note">Päävalikon kytkimistä voi valita, näkyykö teksti vai pelataanko pelkän äänen varassa, ovatko ohjekuplat päällä ja otetaanko aikaa. Kaupassa nuolet näyttävät tien korille, kassalle ja ovelle.</p>
-  </section>
-
-  <section>
-    <h2>Mitä demo tarkoittaa käytännössä</h2>
-    <ul class="points">
+    <p class="note">Pelin asetuksista voi valita, näkyykö teksti vai pelataanko pelkän äänen varassa, ovatko ohjekuplat päällä ja otetaanko aikaa. Kaupassa nuolet näyttävät tien korille, kassalle ja ovelle.</p>
+</div></details>
+<details><summary>Mitä pelissä harjoitellaan</summary><div>
+<p>Sátnemátki kokeilee, voisiko pohjoissaamen sanoja oppia liikkumalla tutuissa paikoissa ja kokeilemalla rauhassa. Sitä ei voi hävitä, eikä lukemaan tarvitse osata sujuvasti, koska hahmo sanoo sanat myös ääneen.</p>
+<ul class="points">
+      <li><strong>Sanasto arjesta.</strong> Perhe, koti, eläimet, ruoka, ajoneuvot, koulutavarat ja numerot.</li>
+      <li><strong>Sanan kuuleminen ja lukeminen yhdessä.</strong> Jokainen sana näkyy ja kuuluu, ja suomennos on vieressä.</li>
+      <li><strong>Kielioppia askel kerrallaan.</strong> Väri liitetään sanaan ensin perusmuodossa (<span lang="se" translate="no">biila: vielgat</span>) ja sitten sanan edessä (<span lang="se" translate="no">vilges biila</span>).</li>
+      <li><strong>Monikko.</strong> Sanakortti näyttää myös monikon, esimerkiksi <span lang="se" translate="no">eadni – eatnit</span>.</li>
+      <li><strong>Lyhyet lauseet.</strong> <span lang="se" translate="no">Dát lea girji. Son lea eadni.</span></li>
+      <li><strong>Oma sanakirja.</strong> Löydetyt sanat jäävät talteen, ja niitä voi kuunnella uudelleen. Tähdet näyttävät, mitkä sanat ovat jo tuttuja.</li>
+      <li><strong>Kokeilemalla oppiminen.</strong> Väärästä valinnasta ei menetä mitään, vain hetken aikaa. Jos haluaa haastetta, kello ottaa aikaa ja parhaat ajat jäävät muistiin.</li>
+    </ul>
+    <p class="note">Nämä ovat pelin tavoitteita. Oppimisvaikutusta ei ole tutkittu.</p>
+</div></details>
+<details><summary>Mitä demo tarkoittaa</summary><div>
+<p>Kaikki pelin käännökset ja saamenkieliset lauseet on tehty koneellisesti, eikä kukaan ole tarkistanut niitä. Niissä voi olla virheitä, joten älä käytä peliä vielä kielen oppimisen ainoana lähteenä.</p>
+<p>Ominaisuudet ja pelattavuus voivat vielä muuttua paljon mahdollista lopullista versiota varten, eikä lopullisesta versiosta ole päätetty.</p>
+<ul class="points">
       <li><strong>Sanat:</strong> Sanat ja suomennokset on poimittu sanakirjoista koneellisesti, ja lauseet on muodostettu koneellisesti. Niitä ei ole tarkistettu.</li>
       <li><strong>Puhe:</strong> Ääni on puhesynteesiä eikä oikean puhujan puhetta, joten ääntämys voi olla paikoin väärä.</li>
       <li><strong>Grafiikka:</strong> Hahmojen ja gáktien yksityiskohtia ei ole tarkistettu kattavasti. Ulkoasu on luonnosmainen.</li>
       <li><strong>Kieli:</strong> Pelin ohjeet ovat suomeksi ja norjaksi (bokmål). Norjaksi on toistaiseksi käännetty vain Metsä, Ruokakauppa ja Koulu.</li>
       <li><strong>Muutokset:</strong> Paikkoja, tasoja ja sääntöjä voi tulla, muuttua tai poistua. Tallennetut ajat voivat kadota päivityksissä.</li>
     </ul>
-  </section>
-
-  <section>
-    <h2>Yksityisyys</h2>
-    <p>Pelissä ei ole mainoksia, seurantaa eikä käyttäjätilejä. Nimi, hahmo, sanakirja ja parhaat ajat tallentuvat vain omaan selaimeesi, eikä niitä lähetetä minnekään.</p>
-  </section>
-
-  <section>
-    <h2>Uutta versioissa 0.1.5–0.5.4.6</h2>
-    <ul class="points">
+</div></details>
+<details><summary>Keskeneräiset paikat</summary><div>
+<p>Näitä voi kokeilla tietokoneella. Puhelimessa näkyvät vain Metsä, Ruokakauppa ja Koulu.</p>
+<ul class="points">
+  <li><strong>Koti.</strong> Viisi huonetta, huonekalut ja perhe: 24 sanaa.</li>
+  <li><strong>Parkkipaikka.</strong> Ajoneuvot ja värit kolmella tasolla.</li>
+  <li><strong>Kirjasto.</strong> Kirjat, kynät ja vihot kolmella tasolla.</li>
+  <li><strong>Rautakauppa.</strong> Työkalut, kalastustarvikkeet ja vaatteet: 28 tavaraa.</li>
+  <li><strong>Laavu.</strong> Tulossa myöhemmin: rauhallinen ilta nuotiolla koiran kanssa.</li>
+</ul>
+</div></details>
+<details><summary>Uutta versioissa</summary><div>
+<ul class="points">
+      <li><strong>Uusi valikko ja aloitussivu.</strong> Paikat valitaan isoista kuvista, ja asetukset ovat omalla sivullaan. Eläimet on muotoiltu uudelleen, ja niiden koot vastaavat paremmin toisiaan.</li>
+      <li><strong>Eläimet liikkuvat luontevammin.</strong> Eläinten askelissa, hypyissä ja siiveniskuissa on enemmän vaiheita, eivätkä jalat enää liu’u maassa. Peli vie myös vähemmän puhelimen muistia, ja häiriöt joidenkin puhelinten kuvassa (kuten Motorola moto g73) on korjattu.</li>
       <li><strong>Sujuvampi puhelimella.</strong> Kierros alkaa ohjeella, jonka OK-painike on harmaa ja lukee ”Ladataan…”, kunnes paikka on valmis, joten peli liikkuu tasaisesti heti alusta. Koulun kirjainnäppäimet ovat vaakatasossa koko näytön levyiset, ääni hiljenee, kun näyttö lukitaan, ja paikka latautuu uudelleen, kun verkkoyhteys palaa. Selaimen käännöstoiminto ei enää muuta saamenkielisiä sanoja. Kauppa ei enää jumitu puhelimissa, joissa on Mali-näytönohjain (kuten Nothing Phone), eikä pitkä pelikerta enää täytä puhelimen muistia.</li>
       <li><strong>Uusia eläimiä ja inarinsaame.</strong> Metsässä on kymmenen uutta eläintä: hirvi, peura, näätä, kärppä, majava, saukko, myyrä, sopuli, varis ja hanhi. Eläimet pysyvät poissa joesta, ja vain kalat ovat vedessä. Päävalikosta voi valita pohjoissaamen tai kokeeksi inarinsaamen (Anarâškielâ). Inarinsaameksi on toistaiseksi vain Metsä ilman ääniä, eikä inarinsaamen puhuja ole vielä tarkistanut sen sanoja.</li>
       <li><strong>Sátnegirji, oma sanakirja.</strong> Jokainen löydetty sana tallentuu pelaajan omaan sanakirjaan kuvan ja käännöksen kanssa. Sanaa koskettamalla eläin liikkuu ja ääni sanoo sanan. Sana saa tähden, kun se on löydetty 3, 10 ja 25 kertaa, ja ensimmäinen sana juhlitaan fanfaarilla.</li>
@@ -185,83 +172,51 @@
       <li><strong>Väärä valinta pysäyttää.</strong> Väärän valinnan jälkeen hahmo seisoo kolme sekuntia paikallaan ja kertoo, mikä se oli.</li>
       <li><strong>Parhaat ajat alusta.</strong> Versiossa 0.1.7 kaikki parhaat ajat nollataan kerran, koska kierrokset ovat muuttuneet paljon. Nimi ja hahmo säilyvät.</li>
     </ul>
-  </section>
-
-  <section>
-    <h2>Kiitokset ja lähteet</h2>
-    <p>Sanat ja kieliteknologia tulevat saamen kieliteknologian yhteisöltä: <a href="https://giellalt.github.io/">GiellaLT</a>, <a href="https://divvun.no/">Divvun</a> ja <a href="https://giellatekno.uit.no/">Giellatekno</a> (UiT Norjan arktinen yliopisto). Puhe on tehty Divvunin ja Giellateknon puhesynteesillä. Sanat kulkevat pelille <a href="https://github.com/sombyduodji/satni-fst">Sátni FST</a> -sanakirjan kautta.</p>
+</div></details>
+<details><summary>Kiitokset ja lähteet</summary><div>
+<p>Sanat ja kieliteknologia tulevat saamen kieliteknologian yhteisöltä: <a href="https://giellalt.github.io/">GiellaLT</a>, <a href="https://divvun.no/">Divvun</a> ja <a href="https://giellatekno.uit.no/">Giellatekno</a> (UiT Norjan arktinen yliopisto). Puhe on tehty Divvunin ja Giellateknon puhesynteesillä. Sanat kulkevat pelille <a href="https://github.com/sombyduodji/satni-fst">Sátni FST</a> -sanakirjan kautta.</p>
     <p>Grafiikka ja koodi on tehty tätä peliä varten tekoälyn avulla. Tekijä: Juha Somby, <a href="mailto:satni@somby.fi">satni@somby.fi</a>. Lisenssi GPL-3.0. <a href="CREDITS.md">Tekijät ja lisenssit</a> · <a href="https://github.com/sombyduodji/satnematki">Lähdekoodi</a> · <a href="https://github.com/sombyduodji/satnematki/issues">Anna palautetta</a></p>
-  </section>
-
-  <p class="again"><a class="play" href="peli.html">Pelaa selaimessa</a></p>
+</div></details>
+    </div>
   </div>
-
-  <div data-lang="nb" lang="nb">
-  <aside class="warning" aria-label="Advarsel om oversettelsene">
-    <h2>Oversettelsene er maskinlagde og ikke kontrollert</h2>
-    <p>Alle oversettelsene og de samiske setningene i spillet er laget maskinelt, og ingen har kontrollert dem. De kan inneholde feil, så ikke bruk spillet som eneste kilde når du lærer språket ennå.</p>
-  </aside>
-
-  <aside class="demo" aria-label="Viktig merknad">
-    <h2>Dette er bare en teknologidemo</h2>
-    <p>Funksjoner og spillbarhet kan fortsatt endre seg mye før en eventuell ferdig versjon, og det er ikke bestemt om det blir en ferdig versjon.</p>
-  </aside>
-
-  <aside class="demo" aria-label="Den norske versjonen">
-    <h2>Den norske versjonen er i tidlig utvikling</h2>
-    <p>Foreløpig er tre steder oversatt til norsk: Skogen, Matbutikken og Skolen. De andre stedene vises bare når spillet er på finsk, og kommer på norsk senere. Samisken er den samme i begge versjonene. Du bytter språk med flaggene øverst, her og i spillet.</p>
-  </aside>
-
-  <section>
-    <h2>Idé</h2>
-    <p>Sátnemátki prøver ut om man kan lære nordsamiske ord ved å bevege seg på kjente steder og prøve seg fram i ro og mak. Man kan ikke tape, og man trenger ikke å lese flytende, for figuren sier ordene høyt også.</p>
-    <ol class="steps">
-      <li><strong>Spillet gir deg et ord.</strong> Øverst står det for eksempel Finn: <b lang="se" translate="no">eadni</b>.</li>
-      <li><strong>Gå bort til det og trykk E.</strong> Gå med figuren din til det du tror passer. På mobilen trykker du Ta eller på det.</li>
-      <li><strong>Hør og se hva det var.</strong> Du lærer også av feil svar, for figuren stopper litt og forteller hva det var.</li>
+  <footer>Versio 0.5.5 · <a href="CREDITS.md">Tekijät ja lisenssit</a> · <a href="https://github.com/sombyduodji/satnematki/issues">Anna palautetta</a></footer>
+</section>
+</div>
+<div data-lang="nb" lang="nb">
+<main>
+  <p class="demo"><b>Teknisk demo.</b> Oversettelsene og de samiske setningene er laget maskinelt og er ikke kontrollert.</p>
+  <section class="places">
+    <h2>Steder</h2>
+    <ul>
+      <li><img src="art/menu/metsa.webp" width="780" height="520" alt="" loading="lazy"><h3>Skogen</h3><p>Dyr fra rein til ørn. De som sover, sniker du deg bort til.</p></li>
+      <li><img src="art/menu/kauppa-nb.webp" width="780" height="520" alt="" loading="lazy"><h3>Matbutikken</h3><p>Kurv, handleliste og kasse. 43 matvarer.</p></li>
+      <li><img src="art/menu/koulu.webp" width="780" height="520" alt="" loading="lazy"><h3>Skolen</h3><p>Tallene 0–100, ved pultene og i timene.</p></li>
+    </ul>
+  </section>
+  <section class="how" id="how-nb">
+    <h2>Slik spiller du</h2>
+    <ol>
+      <li><div class="pic"><div class="ask">Finn <b lang="se" translate="no">boazu</b></div></div><h3>Hør ordet</h3><p>Figuren sier det høyt, så man trenger ikke å lese flytende.</p></li>
+      <li><div class="pic"><img class="pixels" src="art/menu/mahtte.png" width="70" height="116" alt=""><img src="art/menu/boazu.png" width="151" height="116" alt=""></div><h3>Finn og ta</h3><p>Gå bort til det du tror passer.</p></li>
+      <li><div class="pic"><div class="word"><img src="art/menu/boazu.png" width="109" height="84" alt=""><span><b lang="se" translate="no">boazu</b>rein</span></div></div><h3>Samle i ordboka di</h3><p>Et feil svar koster ingenting.</p></li>
     </ol>
   </section>
-
-  <section>
-    <h2>Det nyeste</h2>
-    <p>Versjon 0.4 gir spilleren en egen ordbok, et nytt utseende og kontroller for mobilen. Skogen, Matbutikken og Skolen er de mest ferdige stedene, og alle tre finnes på norsk.</p>
-    <div class="places showcase">
-      <figure><img src="art/site/sanakirja-nb.png" width="280" height="190" alt="Skogen-siden i ordboka Sátnegirji: dyrene du har funnet, med bilde, det samiske ordet og den norske oversettelsen, og stjerner etter hvor mange ganger ordet er funnet." loading="lazy"><figcaption><b>Sátnegirji</b> Hvert ord du finner, lagres i din egen ordbok. Ord du finner ofte, får stjerner.</figcaption></figure>
-      <figure><img src="art/site/sanasivu-nb.png" width="280" height="190" alt="Ordboka er åpen på siden for hund: hunden beveger seg, og under står beana, hund og flertallet beatnagat." loading="lazy"><figcaption><b>Ordet lever</b> Trykk på et ord, så beveger dyret seg, logrer eller flyr, og stemmen sier ordet.</figcaption></figure>
-      <figure><img src="art/site/mitali-nb.png" width="280" height="190" alt="Slutten av en runde: gullmedalje, tiden, ordene du fant med bilder, og de nye ordene merket." loading="lazy"><figcaption><b>Medaljer</b> På slutten av runden ser du ordene du fant, og de beste tidene gir gull-, sølv- eller bronsemedalje.</figcaption></figure>
-      <figure><img src="art/site/puhelin-nb.png" width="280" height="190" alt="En mobil på siden: Matbutikken, med en spak til venstre og runde knapper til høyre." loading="lazy"><figcaption><b>På mobilen</b> Spak og knapper som i spill. Du kan legge spillet til på startskjermen med eget ikon.</figcaption></figure>
-    </div>
-  </section>
-
-  <section>
-    <h2>Steder</h2>
-    <div class="places">
-      <figure><img src="art/site/elaimet.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Skogen</b> I skogen beveger 23 dyr seg, fra rein til ørn. Noen sover, og dem sniker du deg bort til.</figcaption></figure>
-      <figure><img src="art/site/kauppa.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Matbutikken</b> Kurv, handleliste, kasse og dør på to nivåer: 43 matvarer.</figcaption></figure>
-      <figure><img src="art/site/luokka.png" width="280" height="190" alt="" loading="lazy"><figcaption><b>Skolen</b> Lær tallene ved pultene, og skriv tallene 0–100 med sifre eller ord i timene.</figcaption></figure>
-    </div>
-    <p class="note">De andre stedene (Hjemme, Parkeringsplassen, Biblioteket, Jernvarehandelen og Lavvoen) er ikke ferdige ennå og finnes foreløpig bare på finsk.</p>
-  </section>
-
-  <section>
-    <h2>Hva spillet øver på</h2>
-    <ul class="points">
-      <li><strong>Ord fra hverdagen.</strong> Familie, hjem, dyr, mat, kjøretøy, skolesaker og tall.</li>
-      <li><strong>Å høre og lese ordet samtidig.</strong> Hvert ord vises og høres, og oversettelsen står ved siden av.</li>
-      <li><strong>Grammatikk ett steg om gangen.</strong> Fargen knyttes først til ordet i grunnform (<span lang="se" translate="no">biila: vielgat</span>) og så foran ordet (<span lang="se" translate="no">vilges biila</span>).</li>
-      <li><strong>Flertall.</strong> Ordkortet viser også flertall, for eksempel <span lang="se" translate="no">eadni – eatnit</span>.</li>
-      <li><strong>Korte setninger.</strong> <span lang="se" translate="no">Dát lea girji. Son lea eadni.</span></li>
-      <li><strong>Å lære ved å prøve.</strong> Et feil valg koster ingenting, bare litt tid. Vil du ha en utfordring, tar klokka tiden, og de beste tidene blir husket.</li>
-      <li><strong>Din egen ordbok.</strong> Ordene du finner, blir tatt vare på, og du kan høre dem igjen. Stjernene viser hvilke ord du allerede kan.</li>
-    </ul>
-    <p class="note">Dette er målene med spillet. Om man faktisk lærer av det, er ikke undersøkt.</p>
-  </section>
-
-  <section>
-    <h2>Slik spiller du</h2>
-    <div class="howto">
+</main>
+<section class="partner" id="partner-nb">
+  <div class="wrap">
+    <div class="pics"><img class="pixels" src="art/menu/mahtte.png" width="70" height="116" alt=""><img src="art/menu/boazu.png" width="151" height="116" alt=""></div>
+    <div><h2>Jeg søker samarbeidspartner</h2><p>Spillet er fortsatt en demo, og jeg vil gjøre det virkelig nyttig for barn som lærer samisk. Til det trengs folk som kjenner barna og språket: lærere, språkreir, foreldre og folk som kan samisk.</p><ul><li>Prøv spillet sammen med barn og fortell hva som fungerer</li><li>Kontroller ord og setninger</li><li>Foreslå hva barna skal lære videre</li></ul></div>
+    <a class="play" href="mailto:satni@somby.fi?subject=S%C3%A1tnem%C3%A1tki">Ta kontakt</a>
+  </div>
+</section>
+<section class="adults" id="adults-nb">
+  <div class="wrap">
+    <div class="intro"><h2>For voksne</h2><p>Spillet har ingen reklame, ingen sporing og ingen brukerkontoer. Navnet, figuren, ordboka og de beste tidene lagres bare i din egen nettleser og sendes ikke noe sted.</p></div>
+    <div class="more">
+<details><summary>Kontroller</summary><div>
+<div class="howto">
       <div class="device">
-        <h3>💻 På datamaskin</h3>
+        <h3>På datamaskin</h3>
         <dl class="controls">
           <div><dt>Gå</dt><dd>Piltastene eller WASD, eller klikk i verdenen</dd></div>
           <div><dt>Løp</dt><dd>Hold Shift nede</dd></div>
@@ -272,7 +227,7 @@
         </dl>
       </div>
       <div class="device">
-        <h3>📱 På mobil og nettbrett</h3>
+        <h3>På mobil og nettbrett</h3>
         <dl class="controls">
           <div><dt>Gå</dt><dd>Spaken til venstre. Skyver du den helt ut, løper du</dd></div>
           <div><dt>Ta</dt><dd>Den store knappen til høyre. Den viser hva som er nær</dd></div>
@@ -282,28 +237,40 @@
         <p class="note">Snu mobilen på siden. Fra nettleserens meny kan du legge spillet til på startskjermen, så åpnes det i fullskjerm.</p>
       </div>
     </div>
-    <p class="note">Med bryterne i hovedmenyen velger du om teksten vises eller om du spiller bare med lyd, om hjelpeboblene er på, og om tiden tas. I butikken viser piler veien til kurven, kassa og døra.</p>
-  </section>
-
-  <section>
-    <h2>Hva demo betyr i praksis</h2>
-    <ul class="points">
+    <p class="note">I innstillingene velger du om teksten vises eller om du spiller bare med lyd, om hjelpeboblene er på, og om tiden tas. I butikken viser piler veien til kurven, kassa og døra.</p>
+</div></details>
+<details><summary>Hva spillet øver på</summary><div>
+<p>Sátnemátki prøver ut om man kan lære nordsamiske ord ved å bevege seg på kjente steder og prøve seg fram i ro og mak. Man kan ikke tape, og man trenger ikke å lese flytende, for figuren sier ordene høyt også.</p>
+<ul class="points">
+      <li><strong>Ord fra hverdagen.</strong> Familie, hjem, dyr, mat, kjøretøy, skolesaker og tall.</li>
+      <li><strong>Å høre og lese ordet samtidig.</strong> Hvert ord vises og høres, og oversettelsen står ved siden av.</li>
+      <li><strong>Grammatikk ett steg om gangen.</strong> Fargen knyttes først til ordet i grunnform (<span lang="se" translate="no">biila: vielgat</span>) og så foran ordet (<span lang="se" translate="no">vilges biila</span>).</li>
+      <li><strong>Flertall.</strong> Ordkortet viser også flertall, for eksempel <span lang="se" translate="no">eadni – eatnit</span>.</li>
+      <li><strong>Korte setninger.</strong> <span lang="se" translate="no">Dát lea girji. Son lea eadni.</span></li>
+      <li><strong>Å lære ved å prøve.</strong> Et feil valg koster ingenting, bare litt tid. Vil du ha en utfordring, tar klokka tiden, og de beste tidene blir husket.</li>
+      <li><strong>Din egen ordbok.</strong> Ordene du finner, blir tatt vare på, og du kan høre dem igjen. Stjernene viser hvilke ord du allerede kan.</li>
+    </ul>
+    <p class="note">Dette er målene med spillet. Om man faktisk lærer av det, er ikke undersøkt.</p>
+</div></details>
+<details><summary>Hva demo betyr</summary><div>
+<p>Alle oversettelsene og de samiske setningene i spillet er laget maskinelt, og ingen har kontrollert dem. De kan inneholde feil, så ikke bruk spillet som eneste kilde når du lærer språket ennå.</p>
+<p>Funksjoner og spillbarhet kan fortsatt endre seg mye før en eventuell ferdig versjon, og det er ikke bestemt om det blir en ferdig versjon.</p>
+<ul class="points">
       <li><strong>Ord:</strong> Ordene og oversettelsene er hentet maskinelt fra ordbøker, og setningene er laget maskinelt. De er ikke kontrollert.</li>
       <li><strong>Tale:</strong> Stemmen er talesyntese og ikke en ekte person som snakker, så uttalen kan noen steder være feil.</li>
       <li><strong>Grafikk:</strong> Detaljene på figurene og koftene er ikke grundig kontrollert. Utseendet er skisseaktig.</li>
       <li><strong>Språk:</strong> Instruksjonene finnes på finsk og norsk (bokmål). På norsk er foreløpig bare Skogen, Matbutikken og Skolen oversatt, og den norske teksten er ikke lest av en som har norsk som morsmål.</li>
       <li><strong>Endringer:</strong> Steder, nivåer og regler kan komme, endre seg eller forsvinne. Lagrede tider kan bli borte ved oppdateringer.</li>
     </ul>
-  </section>
-
-  <section>
-    <h2>Personvern</h2>
-    <p>Spillet har ingen reklame, ingen sporing og ingen brukerkontoer. Navnet, figuren, ordboka og de beste tidene lagres bare i din egen nettleser og sendes ikke noe sted.</p>
-  </section>
-
-  <section>
-    <h2>Nytt i versjon 0.1.5–0.5.4.6</h2>
-    <ul class="points">
+</div></details>
+<details><summary>Uferdige steder</summary><div>
+<p>Foreløpig er tre steder oversatt til norsk: Skogen, Matbutikken og Skolen. De andre stedene vises bare når spillet er på finsk, og kommer på norsk senere. Samisken er den samme i begge versjonene. Du bytter språk med knappene øverst, her og i spillet.</p>
+<p>De andre stedene (Hjemme, Parkeringsplassen, Biblioteket, Jernvarehandelen og Lavvoen) er ikke ferdige ennå og finnes foreløpig bare på finsk.</p>
+</div></details>
+<details><summary>Nytt i versjonene</summary><div>
+<ul class="points">
+      <li><strong>Ny meny og startside.</strong> Du velger sted fra store bilder, og innstillingene har fått sin egen side. Dyrene har fått ny form, og størrelsene passer bedre til hverandre.</li>
+      <li><strong>Dyrene beveger seg mer naturlig.</strong> Skritt, hopp og vingeslag har flere trinn, og føttene glir ikke lenger på bakken. Spillet bruker også mindre minne på mobilen, og feil i bildet på enkelte mobiler (som Motorola moto g73) er rettet.</li>
       <li><strong>Jevnere på mobilen.</strong> En runde starter med instruksjonene, der OK-knappen er grå og viser «Laster …» til stedet er klart, så spillet går jevnt helt fra starten. Bokstavtastene på skolen er like brede som skjermen når mobilen ligger på siden, lyden stopper når skjermen låses, og stedet lastes inn igjen når nettet er tilbake. Nettleserens oversettelse endrer ikke lenger de samiske ordene. Butikken henger ikke lenger på mobiler med Mali-grafikkbrikke (som Nothing Phone), og en lang spilløkt fyller ikke lenger opp minnet på mobilen.</li>
       <li><strong>Nye dyr og enaresamisk.</strong> Skogen har ti nye dyr: elg, villrein, mår, røyskatt, bever, oter, markmus, lemen, kråke og gås. Dyrene holder seg unna elva, og bare fisk er i vannet. I hovedmenyen kan du velge nordsamisk eller, som et forsøk, enaresamisk (Anarâškielâ). På enaresamisk finnes foreløpig bare Skogen, uten lyd, og ingen som snakker enaresamisk, har ennå sjekket ordene.</li>
       <li><strong>Sátnegirji, din egen ordbok.</strong> Hvert ord du finner, lagres i din egen ordbok med bilde og oversettelse. Trykk på et ord, så beveger dyret seg og stemmen sier ordet. Ordet får en stjerne når det er funnet 3, 10 og 25 ganger, og det første ordet feires med en fanfare.</li>
@@ -334,17 +301,16 @@
       <li><strong>Feil valg stopper deg.</strong> Etter et feil valg står figuren stille i tre sekunder og forteller hva det var.</li>
       <li><strong>Beste tider på nytt.</strong> I versjon 0.1.7 ble alle beste tider nullstilt én gang, fordi rundene hadde endret seg mye. Navn og figur ble beholdt.</li>
     </ul>
-  </section>
-
-  <section>
-    <h2>Takk og kilder</h2>
-    <p>Ordene og språkteknologien kommer fra det samiske språkteknologimiljøet: <a href="https://giellalt.github.io/">GiellaLT</a>, <a href="https://divvun.no/">Divvun</a> og <a href="https://giellatekno.uit.no/">Giellatekno</a> (UiT Norges arktiske universitet). Talen er laget med Divvuns og Giellateknos talesyntese. Ordene kommer til spillet gjennom ordboka <a href="https://github.com/sombyduodji/satni-fst">Sátni FST</a>.</p>
+</div></details>
+<details><summary>Takk og kilder</summary><div>
+<p>Ordene og språkteknologien kommer fra det samiske språkteknologimiljøet: <a href="https://giellalt.github.io/">GiellaLT</a>, <a href="https://divvun.no/">Divvun</a> og <a href="https://giellatekno.uit.no/">Giellatekno</a> (UiT Norges arktiske universitet). Talen er laget med Divvuns og Giellateknos talesyntese. Ordene kommer til spillet gjennom ordboka <a href="https://github.com/sombyduodji/satni-fst">Sátni FST</a>.</p>
     <p>Grafikken og koden er laget for dette spillet med hjelp av kunstig intelligens. Laget av Juha Somby, <a href="mailto:satni@somby.fi">satni@somby.fi</a>. Lisens GPL-3.0. <a href="CREDITS.md">Skapere og lisenser (på engelsk)</a> · <a href="https://github.com/sombyduodji/satnematki">Kildekode</a> · <a href="https://github.com/sombyduodji/satnematki/issues">Gi tilbakemelding</a></p>
-  </section>
-
-  <p class="again"><a class="play" href="peli.html">Spill i nettleseren</a></p>
+</div></details>
+    </div>
   </div>
-</main>
+  <footer>Versjon 0.5.5 · <a href="CREDITS.md">Skapere og lisenser</a> · <a href="https://github.com/sombyduodji/satnematki/issues">Gi tilbakemelding</a></footer>
+</section>
+</div>
 <script src="src/site.js"></script>
 </body>
 </html>

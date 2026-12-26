@@ -410,6 +410,8 @@ def carried_shapes(hand):
         at = np.array((0, 5.5, look["belt"] + 2.4))
         for i, tone in enumerate(("red", "blue", "green", "yel")):
             shapes += basket_shapes(at + (0, 0, i * 1.4), 1.1, tone)
+    elif kind == "one":  # an emptied basket, on its way back to the stack
+        shapes += basket_shapes(np.array((0, 5.5, look["belt"] + 2.4)), 1.1, "red")
     else:
         which = int(kind[3:])
         pattern = ("flag", "upright", "level")[which // 2]
@@ -1176,16 +1178,23 @@ def make_carried(spec):
     return save_rows(f"carried_{name}-{kind}", (0,), {view: [in_cell(render_frame(F(view))[0])] for view in ("se", "ne")})
 
 
-def make_people():
+PORTERS = ("stocker", "porter_woman", "cashier_man", "porter_young")  # as PORTERS.looks in src/game.js
+
+
+def make_people(only=()):
+    """Everyone, or only those named and what they carry: the rest of animals.js then stays as it is."""
     looks = person_looks()
     people = [name for name in looks if not name.startswith("gear_")]
-    carried = [(name, kind) for name, b in looks.items() if b.get("goods") for kind in (0, 1, 2, 3, "stack", *[f"bag{i}" for i in range(6)])] + [("stocker", "stack")]
+    carried = [(name, kind) for name, b in looks.items() if b.get("goods") for kind in (0, 1, 2, 3, "stack", *[f"bag{i}" for i in range(6)])] + [("stocker", "stack")] + [(name, "one") for name in PORTERS]
+    if only:
+        people = [name for name in people if name in only]
+        carried = [spec for spec in carried if spec[0] in only]
     with ProcessPoolExecutor(max_workers=8) as pool:
         made = dict(pool.map(make_person, people))
         made.update(pool.map(make_carried, carried))
     path = ROOT / "art/animals/animals.js"
     text = path.read_text(encoding="utf-8")
-    sizes = {name: size for name, size in json.loads(text[text.index("{"):text.rindex("}") + 1]).items() if not name.startswith(("person_", "carried_"))}
+    sizes = {name: size for name, size in json.loads(text[text.index("{"):text.rindex("}") + 1]).items() if only or not name.startswith(("person_", "carried_"))}
     sizes.update({name: size for name, size in made.items() if size})
     path.write_text(text[:text.index("{")] + json.dumps(sizes, separators=(",", ":")) + ";\n", encoding="utf-8")
     print(len(people), "people and", len(carried), "things they carry written")
@@ -1233,8 +1242,8 @@ def mouths_of(gender):
 
 
 def main():
-    if sys.argv[1:] == ["people"]:
-        return make_people()
+    if sys.argv[1:2] == ["people"]:
+        return make_people(sys.argv[2:])
     if sys.argv[1:] == ["classmates"]:
         with ProcessPoolExecutor(max_workers=6) as pool:
             print(len(list(pool.map(make_classmate, CLASSMATES))), "classmates written")

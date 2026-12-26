@@ -156,7 +156,14 @@ const textBase = () => ({
   heardWords: "Kuulit nämä sanat",
   demoNotice: "Tämä on vain teknologiademo. Ominaisuudet ja pelattavuus voivat vielä muuttua paljon mahdollista lopullista versiota varten. Yhtäkään käännöstä ei ole tarkistettu, ja ne on tehty automaattisesti.",
   best: "Paras:",
-  back: "← Takaisin",
+  demoShort: "Tekninen demo. Käännökset on tehty koneellisesti, eikä niitä ole tarkistettu.",
+  settings: "Asetukset",
+  playing: "Pelaaminen",
+  helpLanguage: "Ohjeiden kieli",
+  aboutDemo: "Tietoa demosta",
+  unfinished: "Keskeneräiset paikat",
+  findAnimals: "Etsi eläimet",
+  back: "Takaisin",
   chooseLevel: "valitse taso",
   chooseActivity: "valitse tehtävä",
   activityNotes: { "Opettele numerot": "Perustaso", "Kirjoita numerot": "Keskivaikea", "Kirjoita sanalla": "Vaikea" },
@@ -336,7 +343,7 @@ const thisIs = (word) => word.thisWord || PLURAL_ONLY[word.sprite]?.sme || TEXT.
 const thisIsFi = (word) => word.thisWordFi || PLURAL_ONLY[word.sprite]?.fi || TEXT.thisWordFi(translation(word));
 
 // Character art comes from tools/make_mahtte.py, one sheet per combination.
-// Everything facing left is mirrored. Jump and crouch are drawn facing the player.
+// Everything facing left is mirrored.
 const CHOICES = [
   { key: "gender", label: "Hahmo", options: [["boy", "Poika"], ["girl", "Tyttö"]] },
   { key: "outfit", label: "Gákti", options: [["ohcejohka", "1"], ["karasjohka", "2"]] }, // numbered on purpose: no place names for players
@@ -420,6 +427,7 @@ const ACTIONS = {
 };
 const CROUCH_ROW = 8;
 const CROUCH_WALK_ROWS = 106; // low down and slow, facing down, up, right, lower right and upper right, as with RUN_FACING
+const CROUCH_STILL_COLUMN = 7; // of the crouched walk: the feet together
 const CROUCH_SPEED = 0.45;
 const STEP_LOUDNESS = { crouch: 0.5, walk: 0.8, run: 1.1 }; // of the footstep sounds' base volume
 // Momentum rows: idle and walk again for each direction and sway, then the lifted hem.
@@ -453,8 +461,19 @@ const KNOCK = { sitAt: 220, wipeAt: 1000, wipeFrameMs: 120, pushMs: 220, pushSpe
 // Getting up, two strokes with each hand while bent over, then shaking the hem.
 const WIPE_ORDER = [0, 1, 2, 3, 2, 3, 4, 5, 4, 5, 6, 7];
 const sheetCache = new Map();
+// Where the GPU draws the game it draws the player's character too, pose by pose (src/gl/live.js), and no sheet is loaded.
+const liveSheet = window.makeLiveSheet?.(ctx) ?? null;
+let liveLook = "";
 
 function sheetFor({ outfit, gender, hair, length, eyes }) {
+  if (liveSheet && liveSheet.live.state !== "failed") {
+    const key = `${outfit}-${gender}-${length}-${hair}-${eyes}`;
+    if (key !== liveLook || liveSheet.live.nextLook) {
+      liveLook = key;
+      liveSheet.live.setLook(gender, outfit, length, hairRamp(hair), eyeRamp(eyes));
+    }
+    return liveSheet;
+  }
   const name = `${outfit}-${gender}-${length}`;
   const had = sheetCache.get(name);
   if (had?.complete && (had.eyes !== eyes || had.hair !== hair)) recolourSheet(had, hair, eyes);
@@ -476,6 +495,26 @@ function sheetFor({ outfit, gender, hair, length, eyes }) {
     sheetCache.set(name, sheet);
   }
   return sheetCache.get(name);
+}
+
+// One frame of a sheet for a 2D canvas, as [picture, x, y], or null when it isn't there yet. now: wait for it, if it's to be drawn first.
+function frameOf(sheet, row, column, now = false) {
+  if (!sheet.complete || !sheet.width) return null;
+  if (!sheet.live) return [sheet, sheetX(column, row), sheetY(row)];
+  const picture = sheet.live.picture(row, column, now);
+  return picture && [picture, 0, 0];
+}
+
+// The poses a round needs, drawn while it loads and its guide is read: standing, walking and running each way, jumping, falling and
+// sliding, and then standing and walking with the cloth swaying. The rest are drawn as they're needed.
+function drawPosesAhead() {
+  if (!sheetFor(look).live) return;
+  const rows = [0, 1, 2, 3, 4, 5];
+  for (let i = 0; i < 4; i++) rows.push(DIAGONAL_ROWS + i * 5 + 2);
+  for (let i = 0; i < 5; i++) rows.push(RUN_ROWS + i * RUN_SWAYS + 3);
+  rows.push(...new Set(Object.values(JUMP_ROWS)), FALL_ROW, SLIDE_ROW);
+  for (let row = SWAY_ROWS; row < DIAGONAL_ROWS + 20; row++) if (!rows.includes(row)) rows.push(row);
+  liveSheet.live.prepare(rows);
 }
 
 // As the bytes lie in memory: red first, with alpha on top.
@@ -703,10 +742,10 @@ function portraitOf(key) {
 
 // Head and shoulders from the character's own front view, as in a passport photo, at the sheet's own pixels.
 function makePortrait() {
-  const sheet = sheetFor(look);
-  if (!sheet.complete || !sheet.width) return null;
+  const front = frameOf(sheetFor(look), IDLE_ROW.down, 0, true);
+  if (!front) return null;
+  const [sheet, sx, sy] = front;
   const w = FRAME_W * SHEET_DETAIL, h = FRAME_H * SHEET_DETAIL;
-  const sx = sheetX(0, IDLE_ROW.down), sy = sheetY(IDLE_ROW.down);
   const { data } = sheet.getContext("2d").getImageData(sx, sy, w, h);
   const solid = (x, y) => data[(y * w + x) * 4 + 3] > 40;
   let top = -1, bottom = -1;
@@ -989,6 +1028,7 @@ const LOADING_MOST_MS = 8000; // sounds and pictures still coming after this don
 
 async function prepareRound(run, guide) {
   settingUp = run;
+  drawPosesAhead();
   if (!(await newRound(run)) || run !== preparing) return;
   if (theme.camp) setupCamp();
   else camp = null;
@@ -1403,7 +1443,7 @@ function samiChanged() {
   } catch {
     audioOnly = false;
   }
-  menuPlaces();
+  menuSettings();
   cardEl.querySelector(`.sami-card .opt[data-sami="${SAMI}"]`)?.focus();
 }
 
@@ -1748,21 +1788,32 @@ function showPlaces() {
 }
 
 // The menu fills the page, so nothing needs scrolling to, and asks one thing at a time: where, and then how hard.
-// Pictures carry it for a child who doesn't read yet.
-// The start page's picture of each place, showing faintly behind its button in the menu.
-const PLACE_MAPS = { home: "koti", forest: "elaimet", city: "parkkipaikka", library: "kirjasto", store: "kauppa", gearstore: "rautakauppa", camp: "laavu", classroom: "luokka", lesson: "oppitunti" };
+// Pictures carry it for a child who doesn't read yet: each place's is taken in the game itself (art/menu).
+const PLACE_PICTURES = { home: "koti", forest: "metsa", city: "parkkipaikka", library: "kirjasto", store: "kauppa", gearstore: "rautakauppa", classroom: "luokka", lesson: "koulu", school: "koulu" };
+// The store's signs are in the player's language, so its picture is too.
+const placePicture = (place) => `art/menu/${PLACE_PICTURES[place]}${place === "store" && LANG === "nb" ? "-nb" : ""}.webp`;
 // Places shown in the menu but not open yet: greyed out, and they can't be started, as their graphics are still being made.
 const CLOSED_PLACES = new Set(["camp"]);
 // On a phone or tablet only the places tested with the touch controls show: the forest, the grocery store and the school.
 const TOUCH_PLACES = new Set(["forest", "store", "classroom"]);
 const placeOnDevice = (place) => placeInLanguage(place) && (!TOUCH_UI || TOUCH_PLACES.has(place));
-// The menu's sections, by how far along the places are. A new place has to be added to one of them to show.
-// Asked each time the menu is drawn, as the Sámi can change while the game runs.
-const menuSections = () => [
-  { heading: "Pelattava demo", places: ["classroom", "forest", "store"], look: "ready" },
-  { heading: "Keskeneräiset kentät – näitä voi testata, mutta niiden kehitys on vasta alkamassa", places: ["home", "city", "library", "gearstore", "camp"], look: "partly" },
-].map((section) => ({ ...section, heading: (LANG === "nb" && TEXT_NB.sections[section.heading]) || section.heading, places: section.places.filter(placeOnDevice) }))
-  .filter((section) => section.places.length); // a language without a place hides it
+// The places by how far along they are: the finished ones as big pictures, the rest by name in a row under them. A new place has to
+// be added to one of them to show. Asked each time the menu is drawn, as the Sámi can change while the game runs.
+const MENU_PLACES = { ready: ["forest", "store", "classroom"], partly: ["home", "city", "library", "gearstore", "camp"] };
+const menuPlacesOf = (kind) => MENU_PLACES[kind].filter(placeOnDevice); // a language without a place hides it
+
+// The menu's small signs, drawn in the text's own colour.
+const MENU_ICONS = {
+  back: '<path d="M14.5 5 8 12l6.5 7"/>',
+  book: '<path d="M12 6.5C10 5 7 4.500 3.500 4.500v13c3.500 0 6.500.5 8.500 2 2-1.500 5-2 8.500-2v-13C17 4.500 14 5 12 6.500zM12 6.500v13"/>',
+  settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.700"/><circle cx="8" cy="17" r="2.700"/>',
+  speech: '<path d="M4 5h16v11h-8.500L7 20v-4H4z"/>',
+  text: '<path d="M3 18 8 6l5 12M4.700 14h6.600"/><circle cx="17.500" cy="15" r="3"/><path d="M20.500 11.500V18"/>',
+  help: '<circle cx="12" cy="12" r="8.500"/><path d="M9.500 9.700c.2-3 5.200-2.800 5 .2-.1 1.800-2.500 1.900-2.500 3.900M12 16.700v.1"/>',
+  clock: '<circle cx="12" cy="12.500" r="8"/><path d="M12 8v4.500l3 2M9.500 2.500h5"/>',
+  speed: '<path d="M4 20V12M10 20V5M16 20v-9M22 20H2"/>',
+};
+const menuIcon = (name) => `<svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true">${MENU_ICONS[name]}</svg>`;
 
 // A finer picture for the menu than the one on a word's card: built again at double detail where it's made of round shapes, and
 // otherwise doubled.
@@ -1776,13 +1827,13 @@ function menuPicture(word) {
   // it loads: else the wolf, wolverine and lynx would all be the dog, and rye bread, crispbread and toast all plain bread.
   if (!menuPictures.has(key) && (ANIMALS.has(word.sprite) || BORROWED_SHAPES.has(word.sprite)) && word.sprite !== "beana" && window.MAHTTE_ANIMALS?.[word.sprite]) {
     if (!bakedAnimal(word.sprite, 0, 0)) return Object.assign(document.createElement("canvas"), { width: 1, height: 1 }); // still loading
-    const { w, h } = window.MAHTTE_ANIMALS[word.sprite];
+    const [x, y, w, h] = sheetCell(window.MAHTTE_ANIMALS[word.sprite], 0, 0);
     const c = document.createElement("canvas");
     c.width = Math.ceil((w * MENU_DETAIL) / BAKED_DETAIL);
     c.height = Math.ceil((h * MENU_DETAIL) / BAKED_DETAIL);
     const g = c.getContext("2d");
     g.imageSmoothingQuality = "high";
-    g.drawImage(bakedSheets.get(word.sprite), 0, 0, w, h, 0, 0, c.width, c.height);
+    g.drawImage(bakedSheets.get(word.sprite), x, y, w, h, 0, 0, c.width, c.height);
     menuPictures.set(key, c);
   }
   if (!menuPictures.has(key)) {
@@ -1814,37 +1865,54 @@ function menuCanvas(word, canvasEl = document.createElement("canvas")) {
   return canvasEl;
 }
 
-function menuButton({ look: picture, title, small, example, onClick, className, map }) {
+// A picture to press: the place, and on it or under it what it's called and how it has gone.
+function menuButton({ look: picture, title, small, example, onClick, className = "", place }) {
   const button = document.createElement("button");
-  if (className) button.className = className;
-  if (map) {
-    const mapEl = document.createElement("img");
-    mapEl.className = "place-map";
-    mapEl.src = `art/site/${map}.png`;
-    mapEl.alt = "";
-    button.classList.add("has-map");
-    button.append(mapEl);
-  }
+  button.className = `tile ${className}`.trim();
+  if (place) button.append(Object.assign(document.createElement("img"), { className: "place", src: placePicture(place), alt: "" }));
+  const text = document.createElement("span");
+  text.className = "tile-text";
   if (picture) button.append(menuCanvas(picture));
-  const titleEl = document.createElement("span");
-  titleEl.className = "title";
-  titleEl.textContent = title;
-  button.append(titleEl);
+  text.append(Object.assign(document.createElement("span"), { className: "title", textContent: title }));
   if (example) {
     const exampleEl = document.createElement("span");
     exampleEl.className = "example";
     exampleEl.lang = SAMI_LANG;
     exampleEl.translate = false; // a Sámi word, never put through a browser's translation
     exampleEl.textContent = example;
-    button.append(exampleEl);
+    text.append(exampleEl);
   }
-  if (small) {
-    const smallEl = document.createElement("small");
-    smallEl.textContent = small;
-    button.append(smallEl);
-  }
+  if (small) text.append(Object.assign(document.createElement("small"), { textContent: small }));
+  button.append(text);
   button.addEventListener("click", onClick);
   return button;
+}
+
+// The top of every page under the main menu: the way back, and what the page is.
+function menuHead(title, goBack) {
+  const head = document.createElement("div");
+  head.className = "menu-head";
+  const back = document.createElement("button");
+  back.id = "menu-back";
+  back.className = "chip";
+  back.innerHTML = `${menuIcon("back")}<span>${escapeText(TEXT.back)}</span>`;
+  back.addEventListener("click", () => goBack());
+  head.append(back, Object.assign(document.createElement("h2"), { textContent: title }));
+  return head;
+}
+
+function menuPage(className) {
+  preview = null;
+  cardEl.className = `places ${className}`;
+  cardEl.innerHTML = "";
+  window.scrollTo(0, 0);
+}
+
+function menuSection(title, className = "") {
+  const section = document.createElement("section");
+  section.className = `menu-section ${className}`.trim();
+  section.append(Object.assign(document.createElement("h3"), { textContent: title }));
+  return section;
 }
 
 const themeLook = (option) => ({ sprite: option.sprite, colour: option.colour, number: option.number });
@@ -1871,7 +1939,7 @@ function menuSwitch(id, picture, label, on, onText, offText, set) {
     button.querySelector(".knob").textContent = now ? "✓" : "✕";
     button.querySelector(".state").textContent = now ? onText : offText;
   };
-  button.innerHTML = `<span class="pic" aria-hidden="true">${picture}</span><span class="label">${escapeText(label)}</span>
+  button.innerHTML = `<span class="pic" aria-hidden="true">${MENU_ICONS[picture] ? menuIcon(picture) : picture}</span><span class="label">${escapeText(label)}</span>
     <span class="track" aria-hidden="true"><span class="knob"></span></span><span class="state"></span>`;
   show(on);
   button.addEventListener("click", () => {
@@ -1882,12 +1950,12 @@ function menuSwitch(id, picture, label, on, onText, offText, set) {
   return button;
 }
 
-// Which Sámi the words are in: a big choice of two above the switches, each named in its own language.
+// Which Sámi the words are in: a big choice of two on the settings page, each named in its own language.
 function samiChoice() {
   const box = document.createElement("div");
   box.className = "sami-card";
   box.setAttribute("role", "group");
-  box.innerHTML = `<h3 id="sami-ask"><span class="pic" aria-hidden="true">🗣️</span>${escapeText(TEXT.samiAsk)}</h3><div class="opts"></div>`;
+  box.innerHTML = `<h3 id="sami-ask">${escapeText(TEXT.samiAsk)}</h3><div class="opts"></div>`;
   box.setAttribute("aria-labelledby", "sami-ask");
   for (const { id, name } of SAMIS) {
     const button = document.createElement("button");
@@ -1903,10 +1971,12 @@ function samiChoice() {
   return box;
 }
 
+// The main menu: who is playing, the word book and the settings along the top, and then the places.
 function menuPlaces() {
   showPrompt();
-  cardEl.className = "places";
-  cardEl.innerHTML = "";
+  menuPage("main-menu");
+  const bar = document.createElement("div");
+  bar.className = "menu-bar";
   // Who is playing, walking on the spot, and the way to change that.
   const who = document.createElement("div");
   who.className = "who";
@@ -1916,75 +1986,122 @@ function menuPlaces() {
   preview = avatar.getContext("2d");
   const name = document.createElement("div");
   name.className = "who-text";
-  name.innerHTML = `<small>${TEXT.player}</small><b></b>`;
-  name.querySelector("b").textContent = loadName() || NAMES[look.gender];
+  const hello = document.createElement("h2");
+  hello.textContent = TEXT.buresFi(loadName() || NAMES[look.gender]);
   const player = document.createElement("button");
   player.id = "change-player";
-  player.innerHTML = `<span aria-hidden="true">👥</span> ${escapeText(TEXT.changePlayer)}`;
+  player.textContent = TEXT.changePlayer;
   player.addEventListener("click", changePlayer);
-  who.append(avatar, name, player);
+  name.append(hello, player);
+  who.append(avatar, name);
+  const settings = (id, icon, html) => {
+    const button = document.createElement("button");
+    button.id = id;
+    button.className = "chip";
+    button.innerHTML = menuIcon(icon) + html;
+    button.addEventListener("click", menuSettings);
+    return button;
+  };
+  const sami = settings("open-sami", "speech", `<span lang="${SAMI}" translate="no">${escapeText(SAMIS.find((one) => one.id === SAMI).name)}</span>`);
+  sami.setAttribute("aria-label", `${TEXT.samiAsk} ${sami.textContent}`);
+  const picks = document.createElement("div");
+  picks.className = "menu-picks";
+  const flags = document.createElement("div");
+  flags.className = "flags";
+  languageButtons(flags);
+  picks.append(bookButton(), sami, settings("open-settings", "settings", `<span>${escapeText(TEXT.settings)}</span>`), flags);
+  bar.append(who, picks);
+
+  const open = (levels) => {
+    // A place of one level still opens its own page, with its best times and a button to begin; the camp has no clock and begins at once.
+    if (levels[0].activity) menuActivities(levels[0].title, levels);
+    else if (levels.length > 1 || !levels[0].camp) menuLevels(levels[0].title, levels);
+    else enterTheme(levels[0]);
+  };
+  const levelsOf = (place) => THEMES.filter((option) => (option.menuPlace ?? option.place) === place);
+  const tiles = document.createElement("div");
+  tiles.className = "menu-tiles";
+  for (const place of menuPlacesOf("ready")) {
+    const levels = levelsOf(place);
+    const played = levels.filter(bestOf).length;
+    tiles.append(menuButton({
+      title: levels[0].title,
+      small: levels.length > 1 ? `${TEXT.levels(levels.length)}${played ? ` · ${"●".repeat(played)}${"○".repeat(levels.length - played)}` : ""}`
+        : bestText(levels[0]) || (place === "forest" ? TEXT.findAnimals : ""),
+      place: place === "classroom" ? "school" : place,
+      className: `place-${place}`,
+      onClick: () => open(levels),
+    }));
+  }
+
+  const low = document.createElement("div");
+  low.className = "menu-low";
+  const last = lastTheme();
+  if (last) {
+    const again = document.createElement("button");
+    again.className = "continue";
+    again.innerHTML = `<span class="title">${escapeText(TEXT.playAgain)}</span><small>${escapeText(last.activity ? `${last.title}: ${last.activity}` : last.title)}${last.level ? `, ${escapeText(last.level)}` : ""}</small>`;
+    again.prepend(menuCanvas(themeLook(last)));
+    again.addEventListener("click", () => enterTheme(last));
+    low.append(again);
+  }
+  const partly = menuPlacesOf("partly");
+  if (partly.length) {
+    const soon = document.createElement("div");
+    soon.className = "soon";
+    soon.append(Object.assign(document.createElement("span"), { textContent: TEXT.unfinished }));
+    for (const place of partly) {
+      const levels = levelsOf(place);
+      const button = document.createElement("button");
+      button.textContent = levels[0].title;
+      if (CLOSED_PLACES.has(place)) {
+        button.append(Object.assign(document.createElement("small"), { textContent: TEXT.comingLater }));
+        button.disabled = true;
+      } else button.addEventListener("click", () => open(levels));
+      soon.append(button);
+    }
+    low.append(soon);
+  }
   const notice = document.createElement("p");
   notice.className = "demo-notice";
-  notice.textContent = TEXT.demoNotice;
-  if (TEXT.earlyNotice) notice.append(Object.assign(document.createElement("strong"), { className: "early-notice", textContent: TEXT.earlyNotice }));
-  // Three switches with pictures, so that a child who can't read yet sees what's on: text, help bubbles, the clock.
+  notice.textContent = SAMI === "smn" && TEXT.earlyNotice ? `${TEXT.demoShort} ${TEXT.earlyNotice}` : TEXT.demoShort;
+  cardEl.append(bar, tiles, ...(low.children.length ? [low] : []), notice);
+  cardEl.querySelector("button.continue, .menu-tiles button")?.focus({ preventScroll: true });
+}
+
+// Everything that's chosen once and then left alone, on a page of its own so that it isn't in the way of the places.
+function menuSettings() {
+  menuPage("settings");
+  const playing = menuSection(TEXT.playing);
+  // Switches with pictures, so that a child who can't read yet sees what's on: text, help bubbles, the clock.
   const switches = document.createElement("div");
   switches.className = "toggles";
   switches.append(
-    ...(SAMI_SPOKEN ? [menuSwitch("text", "📝", TEXT.switchText, !audioOnly, TEXT.textOn, TEXT.textOff, (on) => {
+    ...(SAMI_SPOKEN ? [menuSwitch("text", "text", TEXT.switchText, !audioOnly, TEXT.textOn, TEXT.textOff, (on) => {
       setAudioOnly(!on);
-      menuPlaces(); // the best times shown are for this way of playing
-      cardEl.querySelector("[data-toggle=text]")?.focus();
+      hint.hidden = on;
     })] : []),
-    menuSwitch("help", "💬", TEXT.switchHelp, helpRound, TEXT.on, TEXT.off, (on) => setHelp(on)),
-    menuSwitch("clock", "⏱️", TEXT.switchClock, clockRound, TEXT.on, TEXT.off, (on) => setClock(on)),
+    menuSwitch("help", "help", TEXT.switchHelp, helpRound, TEXT.on, TEXT.off, (on) => setHelp(on)),
+    menuSwitch("clock", "clock", TEXT.switchClock, clockRound, TEXT.on, TEXT.off, (on) => setClock(on)),
   );
-  cardEl.append(notice, who, samiChoice(), switches);
-  if (audioOnly) cardEl.append(Object.assign(document.createElement("p"), { className: "mode-hint", textContent: TEXT.modeHint }));
-  const quick = document.createElement("div");
-  quick.className = "quick";
-  const last = lastTheme();
-  if (last) {
-    quick.append(menuButton({
-      look: themeLook(last),
-      title: `${TEXT.playAgain}: ${last.title}${last.level ? ` (${last.level})` : ""}`,
-      small: bestText(last),
-      className: "continue",
-      onClick: () => enterTheme(last),
-    }));
+  const hint = Object.assign(document.createElement("p"), { className: "mode-hint", textContent: TEXT.modeHint, hidden: !audioOnly });
+  playing.append(switches, hint);
+  const language = menuSection(TEXT.helpLanguage);
+  const names = document.createElement("div");
+  names.className = "segments";
+  languageButtons(names, true);
+  language.append(names);
+  const demo = menuSection(TEXT.aboutDemo, "about-demo");
+  demo.append(...[TEXT.demoNotice, TEXT.earlyNotice].filter(Boolean).map((text) => Object.assign(document.createElement("p"), { textContent: text })));
+  cardEl.append(menuHead(TEXT.settings, menuPlaces), samiChoice(), playing, language);
+  // src/pause.js comes after this file, and has the same choices during a round.
+  if (typeof graphicsChoices === "function") {
+    const graphics = menuSection(pauseText().graphics, "graphics");
+    graphics.append(...graphicsChoices());
+    cardEl.append(graphics);
   }
-  quick.append(bookButton());
-  cardEl.append(quick);
-  for (const { heading, places, look: sectionLook } of menuSections()) {
-    const section = document.createElement("section");
-    section.className = `menu-section ${sectionLook}`;
-    const title = document.createElement("h3");
-    title.textContent = heading;
-    const grid = document.createElement("div");
-    grid.className = "menu-grid";
-    for (const place of places) {
-      const levels = THEMES.filter((option) => (option.menuPlace ?? option.place) === place);
-      const played = levels.filter(bestOf).length;
-      if (CLOSED_PLACES.has(place)) {
-        const closed = menuButton({ look: themeLook(levels[0]), title: levels[0].title, small: TEXT.comingLater, map: PLACE_MAPS[place], className: "closed" });
-        closed.disabled = true;
-        closed.setAttribute("aria-disabled", "true");
-        grid.append(closed);
-        continue;
-      }
-      grid.append(menuButton({
-        look: themeLook(levels[0]),
-        title: levels[0].title,
-        small: levels.length > 1 ? `${"●".repeat(played)}${"○".repeat(levels.length - played)} ${TEXT.levels(levels.length)}` : bestText(levels[0]),
-        map: PLACE_MAPS[place],
-        // A place of one level still opens its own page, with its best times and a button to begin; the camp has no clock and begins at once.
-        onClick: () => (levels[0].activity ? menuActivities(levels[0].title, levels) : levels.length > 1 || !levels[0].camp ? menuLevels(levels[0].title, levels) : enterTheme(levels[0])),
-      }));
-    }
-    section.append(title, grid);
-    cardEl.append(section);
-  }
-  cardEl.querySelector("button.continue, .menu-grid button").focus();
+  cardEl.append(demo);
+  document.getElementById("menu-back").focus({ preventScroll: true });
 }
 
 // The three best times of a level, each with the player's passport photo and name.
@@ -2012,22 +2129,13 @@ function bestList(option) {
 // A place with different things to do asks which first, and then how hard.
 function menuActivities(title, levels) {
   promptEl.innerHTML = `<span>${escapeText(title)}: ${TEXT.chooseActivity}</span>`;
-  preview = null;
-  cardEl.className = "places";
-  cardEl.innerHTML = "";
-  const back = document.createElement("button");
-  back.id = "menu-back";
-  back.textContent = TEXT.back;
-  back.addEventListener("click", menuPlaces);
-  cardEl.append(back);
+  menuPage("activities");
+  cardEl.append(menuHead(title, menuPlaces));
   // In sections of their own, so that what's added later stays with its kind.
   for (const heading of new Set(levels.map((option) => option.section))) {
-    const section = document.createElement("section");
-    section.className = "menu-section group";
-    const titleEl = document.createElement("h3");
-    titleEl.textContent = heading;
+    const section = menuSection(heading, "group");
     const grid = document.createElement("div");
-    grid.className = "menu-grid levels";
+    grid.className = "menu-tiles levels";
     const inSection = levels.filter((option) => option.section === heading);
     for (const activity of new Set(inSection.map((option) => option.activity))) {
       const own = inSection.filter((option) => option.activity === activity);
@@ -2035,41 +2143,35 @@ function menuActivities(title, levels) {
       grid.append(menuButton({
         look: themeLook(own[0]),
         title: activity,
-        small: [TEXT.activityNotes[activity], own.length > 1 ? `${"●".repeat(played)}${"○".repeat(own.length - played)} ${TEXT.levels(own.length)}` : bestText(own[0])].filter(Boolean).join(" · "),
-        map: PLACE_MAPS[own[0].place],
+        small: [TEXT.activityNotes[activity], own.length > 1 ? `${TEXT.levels(own.length)}${played ? ` · ${"●".repeat(played)}${"○".repeat(own.length - played)}` : ""}` : bestText(own[0])].filter(Boolean).join(" · "),
+        place: own[0].place,
         onClick: () => (own.length > 1 ? menuLevels(activity, own, () => menuActivities(title, levels)) : enterTheme(own[0])),
       }));
     }
-    section.append(titleEl, grid);
+    section.append(grid);
     cardEl.append(section);
   }
-  cardEl.querySelector(".menu-grid button").focus();
+  cardEl.querySelector(".menu-tiles button").focus({ preventScroll: true });
 }
 
 function menuLevels(title, levels, goBack = menuPlaces) {
   promptEl.innerHTML = `<span>${escapeText(title)}${levels.length > 1 ? `: ${TEXT.chooseLevel}` : ""}</span>`;
-  preview = null;
-  cardEl.className = "places";
-  cardEl.innerHTML = "";
-  const back = document.createElement("button");
-  back.id = "menu-back";
-  back.textContent = TEXT.back;
-  back.addEventListener("click", () => goBack());
+  menuPage("level-page");
   const grid = document.createElement("div");
-  grid.className = "menu-grid levels";
+  grid.className = `menu-tiles levels${levels.length === 1 ? " single" : ""}`;
   levels.forEach((option, index) => {
     const button = menuButton({
       look: themeLook(option),
       title: option.level ? `${TEXT.level} ${index + 1}: ${option.level}` : TEXT.begin,
       example: option.example,
-      map: PLACE_MAPS[option.place],
+      place: option.place,
       onClick: () => enterTheme(option),
     });
-    button.append(bestList(option));
+    button.querySelector(".tile-text").append(bestList(option));
     grid.append(button);
   });
-  cardEl.append(back, ...(levels[0].lesson ? [lessonSpeechSwitches()] : []), grid);
-  grid.querySelector("button").focus();
+  cardEl.append(menuHead(title, goBack), ...(levels[0].lesson ? [lessonSpeechSwitches()] : []), grid);
+  grid.querySelector("button").focus({ preventScroll: true });
 }
 
 // The arrow keys move between the buttons, so a player already at the keyboard needn't reach for the mouse.
@@ -2518,7 +2620,7 @@ function patTarget(object, side, now) {
   const column = Math.round((left + right) / 2 + side * (right - left) / 4);
   let top = 0;
   while (top < image.height - 1 && !solid(column, top)) top++;
-  return { across: column / detail - MODEL_ANCHOR.x, high: top / detail - MODEL_ANCHOR.y + PAT_HAND.intoBody };
+  return { across: column / detail + (image.offsetX ?? 0) - MODEL_ANCHOR.x, high: top / detail + (image.offsetY ?? 0) - MODEL_ANCHOR.y + PAT_HAND.intoBody };
 }
 
 // Walks up to the animal so that the hand really lands on its back, from whichever side has room: if neither has, the animal comes.
@@ -3715,6 +3817,20 @@ function endFlight(o, a, now) {
   a.aim = null;
 }
 
+// An animal whose every step is drawn (walk and run in art/animals/animals.js, from PACES in tools/make_animals.py) shows them by how far
+// it has gone, so that its feet stay where they're put. It walks a little faster than one without, or its steps would be too slow to follow.
+const PACE_WALK = 0.00042;
+const pacesOf = (o) => window.MAHTTE_ANIMALS?.[bakedName(o.word.sprite, o.word.colour)];
+function paceFrame(a, [first, count, length]) {
+  return first + Math.floor((((a.gone ?? 0) * TILE_UNITS) / length) * count) % count;
+}
+const TILE_UNITS = 16; // a tile in the models' measure
+// The picture for how far through a hop one is, 0 to 1.
+function hopFrame(o, along) {
+  const hop = pacesOf(o)?.hop;
+  return hop ? hop[0] + Math.min(hop[1] - 1, Math.floor(along * hop[1])) : 1;
+}
+
 // In the forest a mammal now and then sleeps. Someone walking or running nearby wakes it, and it runs off for a while; someone
 // creeping by doesn't. Returns whether that's all it does for now.
 const SLEEP = { most: 2, fromStartMs: 180000, onResting: 0.00004, leastMs: 25000, moreMs: 45000, wakesWalking: 3.4, wakesRunning: 6, fleeLeastMs: 5000, fleeMoreMs: 5000, flee: 0.0036, hop: 0.0042, fleeFrameMs: 95, spotFrom: 3, spotTo: 11 };
@@ -3754,6 +3870,7 @@ function sleepOrFlee(o, a, way, dt, now) {
     const nextX = left <= step ? a.aim[0] : o.x + (dx / left) * step, nextY = left <= step ? a.aim[1] : o.y + (dy / left) * step;
     if (left <= step || blockedAt(nextX + 0.5, nextY + 0.5, o, 0.2)) a.aim = null;
     if (!blockedAt(nextX + 0.5, nextY + 0.5, o, 0.2)) {
+      a.gone = (a.gone ?? 0) + Math.min(step, left);
       o.x = nextX;
       o.y = nextY;
     }
@@ -3823,13 +3940,14 @@ function updateAnimals(dt, now) {
     }
     const dx = a.aim[0] - o.x, dy = a.aim[1] - o.y;
     const left = Math.hypot(dx, dy);
-    const step = (way.flights || a.crossing ? WANDER.flight : way.flies ? WANDER.fly : way.hops ? WANDER.hop : WANDER.walk) * dt;
+    const step = (way.flights || a.crossing ? WANDER.flight : way.flies ? WANDER.fly : way.hops ? WANDER.hop : pacesOf(o)?.walk ? PACE_WALK : WANDER.walk) * dt;
     a.clock += dt;
     a.facing = facingTowards(dx, dy);
     const nextX = left <= step ? a.aim[0] : o.x + (dx / left) * step, nextY = left <= step ? a.aim[1] : o.y + (dy / left) * step;
     if (!a.crossing && blockedAt(nextX + 0.5, nextY + 0.5, o, 0.2)) {
       endFlight(o, a, now);
     } else {
+      a.gone = (a.gone ?? 0) + Math.min(step, left);
       o.x = nextX;
       o.y = nextY;
       if (left <= step) {
@@ -3912,6 +4030,10 @@ function pecking(o, way, now) {
 async function buildStoreAhead() {
   if (!isShop(theme?.place)) return;
   const round = objects;
+  for (let n = 0; n < 4; n++) {
+    await prepareTurning(`stock_trolley-${n}`);
+    await breathe();
+  }
   for (const o of round) {
     if (round !== objects) return;
     modelImage(o.word.sprite, 0, 0, 0, o.word.colour);
@@ -4410,8 +4532,6 @@ function setClock(on) {
   } catch {
     // The choice still holds for this visit.
   }
-  menuPlaces(); // the best times come and go with it
-  cardEl.querySelector("[data-toggle=clock]")?.focus();
 }
 
 // What the E key does just now, at the top of the game, whether the bubbles are on or not. Not when only listening.
@@ -4665,7 +4785,7 @@ function updateShopper(s, dt) {
 // A worker fills the shelves from a small trolley, now and then pushing it further along. When the boxes are empty they push the trolley
 // through the staff door and come back with a full one.
 // The trolley only stands right beside a shelf in an aisle four tiles wide, so there's always a way past it.
-const STOCK = { least: 10, most: 20, itemMs: 2600, awayLeast: 10000, awayMore: 10000, reachMs: 700, moveAfter: 18000, moreMoveAfter: 22000, nearest: 3, furthest: 9, glide: 0.002, solid: 0.45, playerClear: 2.5, itemClear: 2 };
+const STOCK = { least: 10, most: 20, itemMs: 2600, awayLeast: 10000, awayMore: 10000, reachMs: 700, moveAfter: 18000, moreMoveAfter: 22000, nearest: 3, furthest: 9, solid: 0.45, playerClear: 2.5, itemClear: 2 };
 
 // Beside a shelf, fridge or crate: where the worker stands, with the trolley on the next tile.
 function stockSpots() {
@@ -4687,14 +4807,66 @@ function chooseStockSpot(from) {
   return shuffled(stockSpots()).find(fits) ?? null;
 }
 
+// The trolley is held at arm's length and swings round whoever pushes it, its handle always towards them. angle is the way from them to it
+// on the map: 0 along +x, a quarter turn along +y. turn is the most it turns, in radians per ms; ease how quickly it gets up to that.
+const TROLLEY = { ahead: 0.9, beside: 1, turn: 0.0042, slows: 0.009, easeMs: 90, waitsFrom: 0.5, ways: 48, perRow: 12 };
+const angleBetween = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const roomFor = (x, y) => !SOLID_TILES.has(tileOr(Math.round(x), Math.round(y), "X"));
+
+// Which way the trolley should be from the worker now.
+function trolleyAim(s) {
+  if (!s.pushing) return 0; // beside them at the shelf
+  if (!s.path.length || s.leaving) return Math.atan2(...[...MODEL_FACINGS[s.facing]].reverse());
+  const [gx, gy] = s.path[0], away = Math.hypot(gx - s.x, gy - s.y);
+  if (away < 0.02) return s.cartAngle;
+  const dx = (gx - s.x) / away, dy = (gy - s.y) / away;
+  // Where it would end up in a shelf at the next corner, it turns there already on the way, if there's room for it.
+  if (!roomFor(gx + dx, gy + dy)) {
+    const [nx, ny] = s.path[1] ? [Math.sign(s.path[1][0] - gx), Math.sign(s.path[1][1] - gy)] : [1, 0];
+    if (roomFor(gx + nx, gy + ny) && roomFor(s.x + nx, s.y + ny)) return Math.atan2(ny, nx);
+  }
+  return Math.atan2(dy, dx);
+}
+
+// Turns the trolley a little further and puts it where it then is. False if the player is in its way: then everything waits.
+function swingTrolley(s, dt) {
+  let left = angleBetween(s.cartAngle, trolleyAim(s));
+  // Nearly right round: by the side with room, not through the shelf.
+  if (Math.abs(left) > 2.2) {
+    const clear = (turn) => roomFor(s.x + Math.cos(s.cartAngle + turn / 2), s.y + Math.sin(s.cartAngle + turn / 2));
+    const other = left - Math.sign(left) * Math.PI * 2;
+    if (!clear(left) && clear(other)) left = other;
+  }
+  const spin = s.cartSpin + (Math.max(-TROLLEY.turn, Math.min(TROLLEY.turn, left * TROLLEY.slows)) - s.cartSpin) * Math.min(1, dt / TROLLEY.easeMs);
+  const settled = Math.abs(left) < 0.01 && Math.abs(spin) < 0.0003;
+  const angle = settled ? s.cartAngle + left : s.cartAngle + spin * dt;
+  const reach = s.cartReach + ((s.pushing ? TROLLEY.ahead : TROLLEY.beside) - s.cartReach) * Math.min(1, dt / 200);
+  const x = s.x + Math.cos(angle) * reach, y = s.y + Math.sin(angle) * reach;
+  const toPlayer = (cx, cy) => Math.hypot(cx + 0.5 - me.x, cy + 0.5 - me.y);
+  if (toPlayer(x, y) < STOCK.solid + MOVE.radius + 0.05 && toPlayer(x, y) < toPlayer(s.cartX, s.cartY) - 1e-4) {
+    s.cartSpin = 0;
+    return false;
+  }
+  Object.assign(s, { cartAngle: angle, cartSpin: settled ? 0 : spin, cartReach: reach, cartX: x, cartY: y, cartLeft: Math.abs(left) });
+  return true;
+}
+
+// The trolley's picture: a row for each quarter turn, and twelve steps in each, in art/animals/stock_trolley-*.png.
+function trolleyPicture(s) {
+  const way = Math.round((Math.atan2(Math.sin(s.cartAngle), -Math.cos(s.cartAngle)) / (Math.PI * 2)) * TROLLEY.ways + TROLLEY.ways) % TROLLEY.ways;
+  return { facing: Math.floor(way / TROLLEY.perRow), frame: 100 + (way % TROLLEY.perRow) };
+}
+
 const trolleySolid = (x, y, room) => stocker && !stocker.away && Math.hypot(x - stocker.cartX - 0.5, y - stocker.cartY - 0.5) < STOCK.solid + room;
 const trolleyTile = () => (stocker && !stocker.away ? `${Math.round(stocker.cartX)},${Math.round(stocker.cartY)}` : "");
 
 function setupStocker() {
   stocker = null;
+  // Their pictures are asked for now, so that they're there when first seen.
+  for (const name of ["person_stocker", ...[0, 1, 2, 3].map((n) => `stock_trolley-${n}`), ...PORTERS.looks.flatMap((look) => [`person_${look}`, `carried_${look}-one`])]) askForSheet(name);
   const spot = shuffled(stockSpots())[0];
   stocker = {
-    x: spot.x, y: spot.y, facing: spot.facing, spot, cartX: spot.x + 1, cartY: spot.y, path: [], arrived: null, clock: 0, wait: 0, then: null,
+    x: spot.x, y: spot.y, facing: spot.facing, spot, cartX: spot.x + 1, cartY: spot.y, cartAngle: 0, cartSpin: 0, cartReach: 1, cartLeft: 0, path: [], arrived: null, clock: 0, wait: 0, then: null,
     carrying: 0, count: 0, doing: "fill", pushing: false, away: false, alpha: 1, stock: stockLoad(), itemIn: STOCK.itemMs, moveIn: STOCK.moveAfter * Math.random() + STOCK.moveAfter, speed: SHOPPING.walk * PERSON_LOOKS.stocker.pace,
   };
 }
@@ -4719,8 +4891,7 @@ function fetchStock(s) {
         s.leaving = false;
         s.stock = stockLoad();
         [s.x, s.y] = TILL.stockDoor;
-        s.cartX = s.x - 0.9;
-        s.cartY = s.y;
+        Object.assign(s, { cartAngle: 0, cartSpin: 0, cartReach: TROLLEY.ahead, cartX: s.x + TROLLEY.ahead, cartY: s.y });
         s.facing = 1;
         pushTrolley(s, chooseStockSpot(null) ?? s.spot);
       };
@@ -4842,17 +5013,8 @@ function updateStocker(dt) {
     }
     return;
   }
-  // The trolley rolls to where it's wanted: ahead of someone pushing it, or beside them at the shelf.
-  const [forwardX, forwardY] = MODEL_FACINGS[s.facing];
-  const wantX = s.pushing ? s.x + forwardX * 0.9 : s.spot.x + 1, wantY = s.pushing ? s.y + forwardY * 0.9 : s.spot.y;
-  const rollX = wantX - s.cartX, rollY = wantY - s.cartY, roll = Math.hypot(rollX, rollY);
-  const rolling = roll > 0.01 && (s.pushing || s.doing === "fill");
-  const stepNext = Math.min(roll, STOCK.glide * dt);
-  const nextX = rolling ? s.cartX + (rollX / roll) * stepNext : s.cartX, nextY = rolling ? s.cartY + (rollY / roll) * stepNext : s.cartY;
   // Never onto the player: they wait until there's room.
-  if (rolling && Math.hypot(nextX + 0.5 - me.x, nextY + 0.5 - me.y) < STOCK.solid + MOVE.radius + 0.05) return;
-  s.cartX = nextX;
-  s.cartY = nextY;
+  if (!swingTrolley(s, dt)) return;
   if (s.wait > 0) {
     s.wait -= dt;
     if (s.wait <= 0) {
@@ -4863,7 +5025,10 @@ function updateStocker(dt) {
     return;
   }
   if (s.path.length) {
-    walkAlong(s, dt);
+    // At a corner they step round with the trolley first, and then go on.
+    if (s.cartLeft < TROLLEY.waitsFrom) walkAlong(s, dt);
+    const way = Math.round(s.cartAngle / (Math.PI / 2));
+    if (s.pushing) s.facing = [1, 0, 3, 2][((way % 4) + 4) % 4];
     return;
   }
   if (s.doing !== "fill") return;
@@ -5005,7 +5170,7 @@ function shopGoings(things, now, flying, onCounter) {
     const frame = walking ? 1 + (Math.floor(stocker.clock / SHOPPING.stepMs) % 2) : filling || stocker.wait > 0 ? 3 : 0;
     if (!stocker.away) {
       things.push({ sprite: "person_stocker", x: stocker.x, y: stocker.y, facing: stocker.facing, frame, carrying: stocker.carrying, alpha: stocker.alpha, shadow: true });
-      things.push({ sprite: "stock_trolley", x: stocker.cartX, y: stocker.cartY, facing: 0, frame: 0, carrying: boxesLeft(stocker.stock), alpha: stocker.alpha, shadow: true });
+      things.push({ sprite: "stock_trolley", x: stocker.cartX, y: stocker.cartY, ...trolleyPicture(stocker), turns: true, carrying: boxesLeft(stocker.stock), alpha: stocker.alpha, shadow: true });
     }
   }
   const atTill = atBelt();
@@ -5071,9 +5236,10 @@ function animalPose(o, now) {
   if (a && now < (a.fleeUntil ?? 0)) {
     if (way.hops) {
       const hop = (a.clock % WANDER.hopMs) / WANDER.hopMs;
-      return { facing: a.facing, frame: hop < 0.7 ? 1 : 0, lift: Math.round(Math.sin((hop / 0.7) * Math.PI) * 5 * (hop < 0.7)) };
+      return { facing: a.facing, frame: hop < 0.7 ? hopFrame(o, hop / 0.7) : 0, lift: Math.round(Math.sin((hop / 0.7) * Math.PI) * 5 * (hop < 0.7)) };
     }
-    return { facing: a.facing, frame: 10 + (Math.floor(a.clock / SLEEP.fleeFrameMs) % 2), lift: 0 };
+    const run = pacesOf(o)?.run;
+    return { facing: a.facing, frame: run ? paceFrame(a, run) : 10 + (Math.floor(a.clock / SLEEP.fleeFrameMs) % 2), lift: 0 };
   }
   // Now and then one that's standing has its head down, eating or sniffing at the ground.
   if (a && !a.aim && placeName === "forest" && (o.word.sprite === "beana" || window.MAHTTE_ANIMALS?.[o.word.sprite]?.frames.includes(13)) && !a.greeting && (now + o.phase * 4) % 11000 < 4200) return { facing: a.facing, frame: 13, lift: 0 };
@@ -5095,12 +5261,13 @@ function animalPose(o, now) {
     return { facing: a.facing, frame: flutter, lift: 8 + Math.round(Math.sin((now + o.phase) / 420) * 3 + Math.sin((now + o.phase) / 170)) };
   }
   if (a.aim && way.hops) {
-    const lift = Math.round(Math.sin(((a.clock % WANDER.hopMs) / WANDER.hopMs) * Math.PI) * 4);
-    return { facing: a.facing, frame: lift ? 1 : 0, lift };
+    const along = (a.clock % WANDER.hopMs) / WANDER.hopMs;
+    return { facing: a.facing, frame: hopFrame(o, along), lift: Math.round(Math.sin(along * Math.PI) * 4) };
   }
-  if (a.aim) return { facing: a.facing, frame: 1 + (Math.floor(a.clock / WANDER.stepMs) % 2), lift: 0 };
+  const { walk, run } = pacesOf(o) ?? {};
+  if (a.aim) return { facing: a.facing, frame: walk ? paceFrame(a, walk) : 1 + (Math.floor(a.clock / WANDER.stepMs) % 2), lift: 0 };
   const hop = a.hopAt === null ? 1 : (now - a.hopAt) / WANDER.hopMs;
-  if (hop < 1) return { facing: a.facing, frame: 1, lift: Math.round(Math.sin(hop * Math.PI) * 5) };
+  if (hop < 1) return { facing: a.facing, frame: run ? run[0] : hopFrame(o, hop), lift: Math.round(Math.sin(hop * Math.PI) * 5) };
   if (a.greeting) return { facing: a.facing, frame: 5 + (Math.floor(now / WANDER.wagMs) % 2), lift: 0 };
   return { facing: a.facing, frame: pecking(o, way, now) ? 5 : 0, lift: 0 };
 }
@@ -5395,12 +5562,11 @@ function playerFrame(now) {
 
 function drawPreview(now) {
   if (!preview) return;
-  const sheet = sheetFor(look);
   const w = FRAME_W * SHEET_DETAIL, h = FRAME_H * SHEET_DETAIL;
+  const column = Math.floor(now / 210) % 8, front = frameOf(sheetFor(look), IDLE_ROW.down, column);
   preview.clearRect(0, 0, w, h);
-  if (sheet.complete) {
-    const column = Math.floor(now / 210) % 8;
-    preview.drawImage(sheet, sheetX(column, IDLE_ROW.down), sheetY(IDLE_ROW.down), w, h, 0, 0, w, h);
+  if (front) {
+    preview.drawImage(...front, w, h, 0, 0, w, h);
     paintTalkingMouth(preview, IDLE_ROW.down, column, 0, 0, false, SHEET_DETAIL, now);
   }
 }
@@ -5435,6 +5601,7 @@ function frame(now) {
     draw(now);
   }
   drawPreview(now);
+  liveSheet?.live.pump(roundLoading || (settingUp !== 0 && settingUp === preparing));
   requestAnimationFrame(frame);
 }
 

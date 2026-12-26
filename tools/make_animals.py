@@ -75,37 +75,177 @@ def strands(p, along_y=True):
     return value_noise(p[:, 0] * 2.6 + p[:, 2] * 2.2, p[:, 1] * 0.75 + 11)
 
 
-def eyes(x, y, z, r, iris="#1a1410"):
-    """A round dark eye on each side with a bright spot, so that it looks alive."""
+def eyes(x, y, z, r, iris="#1d1210"):
+    """A dark, lively eye on each side with a bright spot, and with a ring of colour if its iris isn't dark."""
     parts = []
     for s in (-1, 1):
-        eye = ell((s * x, y, z), (r, r, r))
-        eye.eye = (s * x, y, z, r)  # asleep, it closes
-        spot = ell((s * x - 0.1, y + r * 0.45, z + r * 0.42), (r * 0.34, r * 0.34, r * 0.34))
+        eye = ell((s * x, y, z), (r * 0.98, r * 1.18, r * 1.1))
+        eye.eye = (s * x, y, z, r * 1.1)  # asleep, it closes
+        middle = np.array((s * (x + r * 0.62), y + r * 0.72, z + r * 0.3))
+        parts.append((eye, lambda p, c=middle: np.where((np.linalg.norm(p - c, axis=1) < r * 0.72)[..., None], colour("#1d1210"), colour(iris))))
+        spot = ell((s * (x + r * 0.36), y + r * 0.66, z + r * 0.7), (r * 0.34, r * 0.34, r * 0.34))
         spot.spot = True
-        parts.append((eye, flat(iris)))
-        parts.append((spot, flat("#fbf6e8")))
+        parts.append((spot, flat("#fffaf0")))
     return parts
 
 
-def stride_of(frame, size):  # as the game's other models, a step each way
-    return {1: size, 2: -size, 10: size * 1.8, 11: -size * 1.8, 20: size, 22: -size}.get(frame, 0)  # 10 and 11 are a gallop
+def hair(p, text, streak=0.14, flecks=0.28):
+    """A coat of one colour: soft streaks and a few dark hairs, that lie on the model and so stay put as it moves."""
+    out = np.tile(colour(text), (len(p), 1)) * (1 - streak / 2 + strands(p)[..., None] * streak)
+    dark = value_noise(p[:, 0] * 2.9 + p[:, 2] * 2.4 + 40, p[:, 1] * 1.15 + 7) > 0.86
+    return np.where(dark[..., None], out * (1 - flecks), out)
 
 
-# The walk has four pictures, 20 to 23: the feet furthest apart, a pair passing with its feet lifted, apart the other way, and the other
-# pair passing. What's being drawn just now is kept here, so that all the legs needn't be told.
-FRAME = {"now": 0}
+def grow(parts, about, size):
+    """Parts of an animal, usually its head, made larger or smaller about a point."""
+    about = np.array(about, float)
+    to = lambda p: about + (p - about) / size
+    made = []
+    for field, paint in parts:
+        new = lambda p, f=field: f(to(p)) * size
+        if hasattr(field, "eye"):
+            x, y, z, r = field.eye
+            new.eye = (*(about + (np.array((x, y, z)) - about) * size), r * size)
+        if hasattr(field, "spot"):
+            new.spot = True
+        made.append((new, lambda p, c=paint: c(to(p))))
+    return made
 
 
-def foot_lift(index, size):
-    """How high a foot is off the ground. Legs step in diagonal pairs."""
-    first_pair = index in (0, 3)
-    return size if (FRAME["now"] == 21 and not first_pair) or (FRAME["now"] == 23 and first_pair) else 0
+def ear(s, at, high, wide, back, front, inside, deep=None, turn=16, lean=0.2, tip=None, round_top=False, thick=0.3, tilt=0.08):
+    """An ear, cupped forwards and turned a little outwards: pointed, or round. Its back and, above tip, its front are in the back's colour."""
+    at = np.array((s * at[0], at[1], at[2]), float)
+    a = np.radians(-turn * s)
+    tip = high * 0.66 if tip is None else tip
+    def local(p):
+        q = p - at
+        x, y = q[:, 0] * np.cos(a) + q[:, 1] * np.sin(a), -q[:, 0] * np.sin(a) + q[:, 1] * np.cos(a)
+        x = x - q[:, 2] * lean * s
+        return x, y + 0.16 * x * x + q[:, 2] * tilt, q[:, 2]
+    def half(z):
+        along = np.clip(z / high, 0, 1)
+        return wide * (np.sqrt(np.clip(1 - along ** 2, 0, 1)) if round_top else (1 - along) ** 0.75)
+    def field(p):
+        x, y, z = local(p)
+        return np.maximum.reduce([np.abs(x) - half(z), np.abs(y) - thick, z - high, -z - 0.8]) * 0.75
+    def paint(p):
+        x, y, z = local(p)
+        rim = min(0.36, wide * 0.24)
+        within = (y > 0.12) & (np.abs(x) < half(z) - rim) & (z < high - rim * 2)
+        out = np.where((z > tip)[..., None], colour(back), colour(front))
+        out = np.where((y < -0.12)[..., None], colour(back), out)
+        pale = mix(np.tile(colour(deep or inside), (len(p), 1)), np.tile(colour(inside), (len(p), 1)), np.clip(1 - z / (high * 0.58), 0, 1))
+        return np.where(within[..., None], pale, out)
+    return field, paint
+
+
+def limbs(fore, hind, top, thigh, shin, paint, foot, sole, hoof=False, bend=1.0):
+    """Four legs that step in turn, with a shoulder, and a thigh, knee and hock behind. fore and hind are where they stand, x and y; foot is
+    the size of a paw or a cloven hoof, as x, y and z."""
+    parts = []
+    for i, (x, y) in enumerate(((fore[0], fore[1]), (-fore[0], fore[1]), (hind[0], -hind[1]), (-hind[0], -hind[1]))):
+        swing, rise = step_of(i)
+        at = y + swing
+        ankle = foot[2] * 1.5 + rise
+        if y > 0:
+            knee = (x, y + swing * 0.5 + rise * 0.6, top * 0.52 + rise * 0.5)
+            leg = smooth_union([tube((x, y - 0.1, top), knee, thigh * 0.72, shin * 1.22), tube(knee, (x, at, ankle), shin * 1.15, shin * 0.95)], shin * 0.8)
+        else:
+            knee = (x, y + top * 0.11 * bend + swing * 0.4, top * 0.73 + rise * 0.3)
+            hock = (x, y - top * 0.12 * bend + swing * 0.85, top * 0.43 + rise * 0.8)
+            leg = smooth_union([tube((x, y, top), knee, thigh, thigh * 0.66), tube(knee, hock, thigh * 0.62, shin * 1.1), tube(hock, (x, at - foot[1] * 0.1, ankle), shin * 1.05, shin * 0.95)], shin * 0.9)
+        parts.append((leg, paint))
+        w, l, h = foot
+        if hoof:
+            parts.append((smooth_union([ell((x + c * w * 0.46, at + l * 0.22, h * 0.95 + rise), (w * 0.58, l, h)) for c in (-1, 1)], 0.1), flat(sole)))
+        else:
+            parts.append((smooth_union([ell((x, at + l * 0.36, h * 1.02 + rise), (w, l, h))] + [ell((x + c * w * 0.46, at + l * 1.05, h * 0.82 + rise), (w * 0.48, l * 0.44, h * 0.72)) for c in (-1, 1)], w * 0.22), flat(sole)))
+    return parts
+
+
+FRAME = {"feet": None}  # where the feet are in what's being drawn just now, from paces(), so that all the legs needn't be told
+
+
+def step_of(index):
+    """How far forward of its place a foot is, and how high."""
+    return FRAME["feet"][index] if FRAME["feet"] else (0, 0)
+
+
+# A walk and a run with every step of them drawn, for animals in PACES: frames from WALK_FROM and RUN_FROM. A foot on the ground goes back
+# exactly as fast as the animal goes forward, so it doesn't slide as long as the game shows the pictures by how far the animal has gone.
+WALK_FROM, RUN_FROM = 50, 70
+# frames: how many pictures; reach: how far a foot goes before and behind where it stands; down: how much of the time it's on the ground;
+# high: how high it's lifted; order: when each foot comes down, the fore ones first, the animal's one side before its other.
+WALK_ORDER = (0.25, 0.75, 0.0, 0.5)  # a hind foot, the fore one on its side, then the other side's
+RUNS = {
+    "gallop": dict(down=0.3, order=(0.46, 0.58, 0.0, 0.12)),  # both hind feet, both fore ones, and a moment in the air
+    "bound": dict(down=0.28, order=(0.5, 0.55, 0.0, 0.05)),  # the long low ones: the hind feet nearly together, and the fore ones too
+    "trot": dict(down=0.36, order=(0.0, 0.5, 0.5, 0.0)),  # a moose's and a beaver's way: a fore foot with the other side's hind one
+}
+
+
+def steps_for(step, top, size, run="gallop"):
+    """A walk and a run for an animal whose feet go step before and behind where they stand, on legs as high as top. A bigger one gets more
+    pictures, so that each moves it about as far."""
+    walk = dict(reach=1.24 * step, down=0.64, high=0.17 * top, order=WALK_ORDER)
+    fast = dict(reach=2.19 * step, high=0.31 * top, **RUNS[run])
+    walk["frames"] = int(np.clip(2 * round(pace_length(walk) * size / 1.4), 6, 12))
+    fast["frames"] = 6 if pace_length(fast) * size > 14 else 4
+    return {"walk": walk, "run": fast}
+
+
+def bird_steps(step, high):
+    return {"walk": dict(frames=6, reach=step, down=0.6, high=0.24 * high, order=(0.0, 0.5))}
+
+
+PACES = {}  # filled in below, once their sizes are known
+
+
+def pace_of(name, frame):
+    """The pace a frame belongs to and how far along its round it is, 0 to 1."""
+    for kind, first in (("run", RUN_FROM), ("walk", WALK_FROM)):
+        pace = PACES.get(name, {}).get(kind)
+        if pace and first <= frame < first + pace["frames"]:
+            return kind, pace, (frame - first) / pace["frames"]
+    return None
+
+
+def paces(name, frame):
+    """Where each foot is: how far forward of its place, and how high."""
+    found = pace_of(name, frame)
+    if not found:
+        return None
+    _, pace, along = found
+    feet = []
+    for lands in pace["order"]:
+        t = (along - lands) % 1
+        if t < pace["down"]:
+            feet.append((pace["reach"] * (1 - 2 * t / pace["down"]), 0.0))
+        else:
+            t = (t - pace["down"]) / (1 - pace["down"])
+            feet.append((-pace["reach"] * np.cos(np.pi * t), pace["high"] * np.sin(np.pi * t) ** 0.8))
+    return feet
+
+
+def pace_length(pace):
+    """How far the animal goes in one round of a pace."""
+    return 2 * pace["reach"] / pace["down"]
+
+
+# A hop has HOP_FRAMES pictures from HOP_FROM. The game lifts them off the ground.
+HOP_FROM, HOP_FRAMES = 80, 6
+
+
+def hop_of(frame):
+    """How far through a hop a picture is, 0 to 1, or None."""
+    return (frame - HOP_FROM + 0.5) / HOP_FRAMES if HOP_FROM <= frame < HOP_FROM + HOP_FRAMES else None
 
 
 def tail_swing(frame, size):
-    """How far a tail is to the side: with each step of a walk (1 and 2), and in a swish while standing (8 and 9, or a dog's 5 and 6)."""
-    return size * {1: 0.55, 2: -0.55, 8: 1, 9: -1, 5: 1, 6: -1, 10: 0.22, 11: -0.22, 20: 0.55, 21: 0.15, 22: -0.55, 23: -0.15}.get(frame, 0)
+    """How far a tail is to the side: from side to side in a walk, and in a swish while standing (8 and 9, or a dog's 5 and 6)."""
+    if FRAME["feet"] and frame < RUN_FROM:  # behind the hind feet: where one is, less where the other is
+        return size * 0.5 * np.clip((FRAME["feet"][-1][0] - FRAME["feet"][-2][0]) / 3, -1, 1)
+    return size * {8: 1, 9: -1, 5: 1, 6: -1}.get(frame, 0)
 
 
 def shaded_fur(text, amount=0.3):
@@ -113,12 +253,12 @@ def shaded_fur(text, amount=0.3):
     return lambda p: np.tile(c, (len(p), 1)) * (1 - amount / 2 + strands(p)[..., None] * amount)
 
 
-def walkers(places, top, knee_z, r_top, r_low, foot, stride, upper, lower, hoof=None):
+def walkers(places, top, knee_z, r_top, r_low, foot, upper, lower, hoof=None):
     """Four legs that step in turn. foot is the shape of its end, as x, y and z sizes."""
     parts = []
-    for i, (x, y, swing) in enumerate(((places[0], places[1], stride), (-places[0], places[1], -stride), (places[0], -places[1], -stride), (-places[0], -places[1], stride))):
+    for i, (x, y) in enumerate(((places[0], places[1]), (-places[0], places[1]), (places[0], -places[1]), (-places[0], -places[1]))):
+        swing, rise = step_of(i)
         at = y + swing
-        rise = foot_lift(i, knee_z * 0.32)
         knee = (x, y + swing * 0.5 + rise * 0.6, knee_z + rise * 0.5)
         parts.append((smooth_union([tube((x, y, top), knee, r_top, r_low * 1.15), tube(knee, (x, at, foot[2] + 0.2 + rise), r_low * 1.1, r_low)], r_low), lambda p, a=upper, b=lower, k=knee_z: mix(np.tile(colour(b), (len(p), 1)), np.tile(colour(a), (len(p), 1)), np.clip((p[:, 2] - k + 0.8) / 1.6, 0, 1))))
         parts.append((ell((x, at + foot[1] * 0.3, foot[2] + rise), foot), flat(hoof or lower)))
@@ -143,33 +283,62 @@ def speckled(tones, scale=1.0):
     return paint
 
 
-AIR = (3, 4, 30, 31, 32, 33)
-# Through a wingbeat, 30 to 33, how far the tip is above or below the shoulder, and how much of that the elbow has: the wing comes up
-# bent, with its tip trailing, and goes down straight.
-WING_BEAT = {3: (0.65, 0.45), 4: (-0.5, 0.45), 30: (0.72, 0.62), 31: (0.12, 0.42), 32: (-0.58, 0.45), 33: (-0.12, 0.05)}
+def feathered(paint, rows=1.7):
+    """Rows of feathers over a wing: each a little darker at its edge."""
+    def painted(p):
+        wave = (p[:, 1] + 40 + np.abs(((p[:, 2] + 40) % 1.5) - 0.75) * 0.8) % rows
+        return paint(p) * np.where(wave < 0.3, 0.74, 1.0)[..., None]
+    return painted
+
+
+AIR = (3, 4, *range(30, 38))
+# Through a wingbeat, 30 to 37, how far the tip is above or below the shoulder, how much of that the elbow has, and how much it's bent up:
+# the wing goes down straight and comes up bent, with its tip trailing.
+WING_BEAT = {3: (0.65, 0.45), 4: (-0.5, 0.45), 30: (0.72, 0.62), 31: (0.5, 0.52), 32: (0.12, 0.42), 33: (-0.3, 0.43),
+             34: (-0.58, 0.45), 35: (-0.42, 0.25, 0.07), 36: (-0.12, 0.05, 0.14), 37: (0.38, 0.4, 0.08)}
 
 
 def bird_legs(x, high, tone):
     parts = []
-    for s in (-1, 1):
-        parts.append((tube((s * x, 0.3, high), (s * x, 0.7, 0.8), 0.46, 0.36), flat(tone)))
-        parts.append((ell((s * x, 1.3, 0.42), (0.7, 1.35, 0.4)), flat(tone)))
+    for i, s in enumerate((-1, 1)):
+        at, up = step_of(i)
+        parts.append((tube((s * x, 0.1, high), (s * x, 0.5 + at, 0.6 + up), 0.42, 0.3), flat(tone)))
+        toes = [tube((s * x, 0.5 + at, 0.42 + up), (s * x + c, 2.5 - abs(c) * 0.35 + at, 0.28 + up * 0.7), 0.36, 0.22) for c in (-1.05, 0, 1.05)] + [tube((s * x, 0.5 + at, 0.42 + up), (s * x, -0.8 + at, 0.28 + up), 0.32, 0.2)]
+        parts.append((smooth_union(toes, 0.15), flat(tone)))
     return parts
 
 
+def head_at(frame, forward, down):
+    """Where a bird's head is: down for a peck, or bobbing twice in a round of steps, held back and then thrust forward."""
+    if frame == 5:
+        return forward, down
+    if FRAME["feet"]:
+        return 0.7 * np.sin(4 * np.pi * (frame - WALK_FROM) / 6), 0
+    return 0, 0
+
+
 def bird_wings(frame, x, y, z, span, paint, folded):
-    """Folded along the sides, or out and beating: 3 is up and 4 is down. Thin from front to back, with a broad feathered end."""
+    """Folded along the sides, their long feathers crossing over the tail, or out and beating: 3 is up and 4 is down, with the end feathers
+    spread like fingers."""
     parts = []
     for s in (-1, 1):
         if frame in AIR:
-            rise, part = WING_BEAT[frame]
+            rise, part, bent = (*WING_BEAT[frame], 0)[:3]
             tip_z = z + span * rise
-            elbow = (s * (x + span * 0.48), y, z + (tip_z - z) * part + (span * 0.14 if frame == 33 else 0))
-            tip = (s * (x + span), y - span * 0.1, tip_z)
-            wing = smooth_union([tube((s * x * 0.8, y, z), elbow, span * 0.2, span * 0.2), tube(elbow, tip, span * 0.2, span * 0.07)], span * 0.08)
-            parts.append((lambda p, w=wing, yw=y, h=span * 0.13: np.maximum(w(p), np.abs(p[:, 1] - yw) - h), paint))
+            elbow = (s * (x + span * 0.48), y + span * 0.03, z + (tip_z - z) * part + span * bent)
+            wrist = (s * (x + span * 0.72), y, elbow[2] + (tip_z - elbow[2]) * 0.46)
+            slab = smooth_union([tube((s * x * 0.7, y, z), elbow, span * 0.2, span * 0.19), tube(elbow, wrist, span * 0.19, span * 0.14)], span * 0.08)
+            fingers = [tube(wrist, (s * (x + span * (1.02 - 0.05 * k)), y + span * (0.12 - 0.125 * k), tip_z - span * 0.02 * k), span * 0.075, span * 0.028) for k in range(4)]
+            def wing(p, w=slab, f=fingers, yw=y, h=span * 0.17, ex=elbow[0], ez=elbow[2]):
+                along = np.clip(np.abs(p[:, 0]) / abs(ex), 0, 1.6)  # a thin plate that follows the arm, as wide from front to back as the arm is long
+                middle = np.where(along < 1, z + (ez - z) * along, ez + (wrist[2] - ez) * (along - 1) * 2)
+                plate = np.maximum.reduce([w(p), np.abs(p[:, 1] - yw) - h, np.abs(p[:, 2] - middle) - span * 0.075])
+                return np.minimum(plate, np.minimum.reduce([g(p) for g in f]))
+            parts.append((wing, feathered(paint, 1.9)))
         else:
-            parts.append((ell((s * x, y - folded[1] * 0.2, z - 0.4), folded), paint))
+            wide, long, high = folded
+            parts.append((smooth_union([ell((s * x * 0.98, y + long * 0.12, z - 0.2), (wide * 1.05, long * 0.68, high)), ell((s * x * 0.86, y - long * 0.55, z - high * 0.3), (wide, long * 0.72, high * 0.62)),
+                                        ell((s * x * 0.55, y - long * 1.12, z - high * 0.42), (wide * 0.75, long * 0.5, high * 0.26))], 0.35), feathered(paint)))
     return parts
 
 
@@ -181,20 +350,15 @@ def boazu(frame, c=None):
     """A reindeer, with the look the game's first had, after a photograph by the user: a pale coat with darker markings, a dark head and
     legs, a pale neck with a hanging mane and a white rump. Big round hooves, and antlers with several tines and a brow tine."""
     c = c or REINDEER
-    stride = stride_of(frame, 2.1)
     parts = []
-    for i, (x, y, swing) in enumerate(((3.1, 5.8, stride), (-3.1, 5.8, -stride), (3.1, -5.8, -stride), (-3.1, -5.8, stride))):
-        foot = y + swing
-        rise = foot_lift(i, 2.2)
-        knee = (x, y + swing * 0.45 + rise * 0.7, 7.2 + rise * 0.5)
-        def leg_paint(p):
-            high = np.clip((p[:, 2] - 6.5) / 5, 0, 1)
-            return mix(np.tile(colour(c["leg_low"]), (len(p), 1)), np.tile(colour(c["patch"]), (len(p), 1)), high)
-        parts.append((smooth_union([tube((x, y, 13.5), knee, 1.35, 0.75), tube(knee, (x, foot, 2.4 + rise), 0.72, 0.56)], 0.7), leg_paint))
-        parts.append((ell((x, foot, 1.75 + rise), (0.95, 1.05, 0.6)), flat(c["ring"])))  # the pale ring over the hoof
-        parts.append((ell((x, foot + 0.35, 0.8 + rise), (1.35, 1.75, 0.8)), flat(c["hoof"])))
+    def leg_paint(p):
+        return mix(np.tile(colour(c["leg_low"]), (len(p), 1)), np.tile(colour(c["patch"]), (len(p), 1)), np.clip((p[:, 2] - 6.5) / 5, 0, 1)) * (0.94 + strands(p)[..., None] * 0.12)
+    parts += limbs((2.5, 5.9), (2.6, 6.1), 13.4, 2.7, 0.66, leg_paint, (1.25, 1.55, 0.8), c["hoof"], hoof=True, bend=0.95)
+    for i, (x, y) in enumerate(((2.5, 5.9), (-2.5, 5.9), (2.6, -6.1), (-2.6, -6.1))):  # the pale ring over the hoof
+        swing, rise = step_of(i)
+        parts.append((ell((x, y + swing, 1.95 + rise), (0.98, 1.05, 0.62)), flat(c["ring"])))
 
-    body = fur(smooth_union([ell((0, -1.2, 14.6), (4.5, 8.4, 4.7)), ell((0, 5.2, 15.4), (4.2, 3.8, 4.6)), ell((0, -7, 15.2), (4, 3.6, 4.3)), tube((0, 6.5, 16), (0, 12, 18.3), 3.2, 2.2)], 2), 0.8, 1, 3)
+    body = fur(smooth_union([ell((0, -1, 14.9), (3.9, 8, 4.1)), ell((0, 5, 15.1), (3.7, 4, 4.7)), ell((0, -6.4, 15.3), (3.8, 3.7, 4.2)), tube((0, 6.8, 16), (0, 12, 18.5), 3, 2.1)], 1.9), 0.5, 1, 3)
     def coat(p):
         streak = strands(p)
         out = np.tile(colour(c["coat"]), (len(p), 1))
@@ -217,34 +381,33 @@ def boazu(frame, c=None):
     # The mane hanging under the neck.
     parts.append((fur(smooth_union([ell((0, 9, 12.6), (2.2, 3, 2.8)), ell((0, 7.4, 10.6), (1.4, 1.7, 2))], 1), 0.8, 1.6, 5), lambda p: np.tile(colour(c["mane"]), (len(p), 1)) * (0.88 + strands(p)[..., None] * 0.26)))
 
+    head_from = len(parts)
     def head_paint(p):
         out = np.tile(colour(c["head"]), (len(p), 1))
-        out = mix(out, np.tile(colour(c["coat"]), (len(p), 1)), np.clip((13.4 - p[:, 1]) / 1.6, 0, 1))
+        out = mix(out, np.tile(colour(c["coat"]), (len(p), 1)), np.clip((13.2 - p[:, 1]) / 1.4, 0, 1))
         out = mix(out, np.tile(colour(c["face"]), (len(p), 1)), np.clip((p[:, 1] - 15) / 1.5, 0, 1))
-        return out * (0.9 + strands(p)[..., None] * 0.2)
-    parts.append((smooth_union([ell((0, 13.7, 17.6), (2.2, 3.2, 2.3)), ell((0, 16.6, 16.5), (1.75, 2.1, 1.6))], 0.9), head_paint))
-    parts.append((ell((0, 18.3, 16.6), (1.3, 0.75, 0.9)), flat(c["nose"])))  # the pale, furred nose
-    parts += eyes(2.0, 14.3, 18.4, 0.72)
-    for s in (-1, 1):
-        parts.append((ell((s * 2.8, 12, 19.3), (1.35, 0.55, 0.75)), flat(c["patch"])))
-    # Antlers, in velvet: back and up, each with tines.
-    velvet = lambda p: np.tile(colour(c["velvet"]), (len(p), 1)) * (0.85 + value_noise(p[:, 0] * 2, p[:, 2] * 2)[..., None] * 0.45)
+        ring = np.linalg.norm(np.stack([np.abs(p[:, 0]) - 1.75, p[:, 1] - 14.3, p[:, 2] - 18.3], axis=1), axis=1) < 1.35
+        out = np.where(ring[..., None], mix(out, np.tile(colour(c["coat"]), (len(p), 1)), np.full(len(p), 0.55)), out)  # a little paler round the eye
+        return out * (0.94 + strands(p)[..., None] * 0.12)
+    parts.append((smooth_union([ell((0, 13.4, 17.9), (2.05, 2.7, 2.15)), tube((0, 14.6, 17.4), (0, 18, 16.1), 1.75, 1.3)], 0.9), head_paint))
+    parts.append((smooth_union([ell((0, 18.7, 16.1), (1.35, 0.95, 1.05)), ell((0, 18.2, 15.4), (1.15, 1.1, 0.7))], 0.4), flat(c["nose"])))  # the pale, furred nose
+    parts += [(ell((s * 0.55, 19.5, 16.35), (0.32, 0.22, 0.26)), flat(c["face"])) for s in (-1, 1)]
+    parts += eyes(1.62, 14.4, 18.35, 0.7)
+    for s in (-1, 1):  # ears out to the sides, cupped forwards
+        parts.append((smooth_union([tube((s * 1.7, 12, 19), (s * 3, 11.6, 19.7), 0.6, 0.95), tube((s * 3, 11.6, 19.7), (s * 4.5, 11.1, 19.9), 0.95, 0.15)], 0.3),
+                      lambda p: np.where(((p[:, 1] > 11.9) & (np.abs(p[:, 0]) > 2.4))[..., None], colour(c["neck"]), colour(c["patch"]))))
+    # Antlers, in velvet: sweeping back and up and then forwards, each with tines and a brow tine reaching over the face.
+    velvet = lambda p: np.tile(colour(c["velvet"]), (len(p), 1)) * (0.9 + value_noise(p[:, 0] * 2, p[:, 2] * 2)[..., None] * 0.35)
     def antler(p):
-        parts_of = []
+        bits = []
         for s in (-1, 1):
-            parts_of += [
-                tube((s * 1.2, 12.3, 19.5), (s * 4.6, 9.4, 25), 0.62, 0.48),
-                tube((s * 4.6, 9.4, 25), (s * 6.6, 10.6, 30), 0.48, 0.36),
-                tube((s * 6.6, 10.6, 30), (s * 5, 13, 34.5), 0.36, 0.2),
-                tube((s * 1.4, 12.5, 20), (s * 1.9, 17.6, 22.2), 0.45, 0.2),  # the brow tine, reaching forward over the face
-                tube((s * 1.9, 16, 21.6), (s * 3.4, 17.6, 23.4), 0.3, 0.14),
-                tube((s * 4.9, 9.4, 26.4), (s * 8.4, 7.2, 29.2), 0.34, 0.14),
-                tube((s * 6.2, 10.4, 29.2), (s * 9, 11.4, 32.2), 0.3, 0.13),
-                tube((s * 6, 11.4, 31.6), (s * 3.4, 12.4, 35), 0.26, 0.12),
-            ]
-        return np.minimum.reduce([f(p) for f in parts_of])
+            beam = [((1.1, 12.4, 19.4), 0.429), ((2.6, 10.6, 22.4), 0.385), ((4.6, 9.4, 25.4), 0.352), ((6.2, 9.8, 28.6), 0.308), ((6.6, 11.4, 31.6), 0.264), ((5.6, 13.4, 34.4), 0.132)]
+            bits += [tube((s * a[0], a[1], a[2]), (s * b[0], b[1], b[2]), ra, rb) for (a, ra), (b, rb) in zip(beam, beam[1:])]
+            bits += [tube((s * 1.3, 12.6, 20), (s * 1.7, 15.6, 21.2), 0.286, 0.275), tube((s * 1.7, 15.6, 21.2), (s * 1.5, 18, 22.6), 0.275, 0.11), tube((s * 1.7, 15.6, 21.2), (s * 3.1, 17, 23.2), 0.22, 0.099),
+                     tube((s * 4.4, 9.4, 25.2), (s * 7.2, 7.2, 27.6), 0.253, 0.11), tube((s * 6.3, 10, 28.9), (s * 9, 10.6, 31.8), 0.253, 0.11), tube((s * 6.5, 11.6, 31.8), (s * 7.6, 13.4, 34.6), 0.231, 0.11), tube((s * 6.4, 12, 32.4), (s * 3.6, 12.4, 35), 0.22, 0.099)]
+        return np.minimum.reduce([f(p) for f in bits])
     parts.append((antler, velvet))
-    return parts
+    return parts[:head_from] + grow(parts[head_from:], (0, 12, 18), 1.06)
 
 
 # A wild forest reindeer (goddi): the same animal, darker and browner all over, the neck a little paler, the white only on the rump
@@ -259,195 +422,201 @@ def goddi(frame):
 
 
 # -------------------------------------------------------------------- fox
-def rieban(frame):
-    """A red fox: orange-red, white under the chin, on the chest and belly and at the tail's tip, with black stockings and black backs to the ears."""
-    stride = stride_of(frame, 1.5)
-    parts = []
-    for i, (x, y, swing) in enumerate(((1.5, 3.8, stride), (-1.5, 3.8, -stride), (1.5, -3.8, -stride), (-1.5, -3.8, stride))):
-        foot = y + swing
-        rise = foot_lift(i, 1.1)
-        parts.append((smooth_union([tube((x, y, 6.2), (x, y + swing * 0.5 + rise * 0.6, 3 + rise * 0.5), 0.85, 0.52), tube((x, y + swing * 0.5 + rise * 0.6, 3 + rise * 0.5), (x, foot, 0.8 + rise), 0.5, 0.48)], 0.4),
-                      lambda p: mix(np.tile(colour("#1f1a1c"), (len(p), 1)), np.tile(colour("#c9651f"), (len(p), 1)), np.clip((p[:, 2] - 3.8) / 1.6, 0, 1))))
-        parts.append((ell((x, foot + 0.4, 0.55 + rise), (0.7, 1.05, 0.55)), flat("#1a1618")))
+def fox_ear(s):
+    return ear(s, (1.55, 6.6, 11.1), 3.8, 1.68, FOX_BLACK, "#dc7029", "#f3e4cd", deep="#c99a78", tip=2.5)
 
-    body = fur(smooth_union([ell((0, -0.6, 6.6), (2.35, 5.8, 2.5)), ell((0, 3.8, 7.1), (2.2, 2.6, 2.6)), tube((0, 4.6, 8), (0, 7, 9.6), 1.9, 1.5)], 1.3), 0.45, 1.4, 5)
+
+FOX_RED, FOX_DARK, FOX_WHITE, FOX_BLACK = "#dc6d27", "#b04f1c", "#fbf4e6", "#241c1e"
+
+
+def fox_coat(p, base=FOX_RED):
+    return hair(p, base)
+
+
+def rieban(frame):
+    """A red fox: orange-red, white under the chin, on the chest and belly and at the tail's tip, with black stockings and black backs to
+    the ears. Slim legs under full thighs and shoulders, a ruff at the cheeks and broad ears."""
+    parts = []
+    def leg_paint(p):
+        edge = 3.5 + (noise3(p, 1.7, 2) - 0.5) * 1.1
+        return mix(np.tile(colour(FOX_BLACK), (len(p), 1)), fox_coat(p), np.clip((p[:, 2] - edge) / 0.7, 0, 1))
+    for i, (x, y) in enumerate(((1.45, 4.0), (-1.45, 4.0), (1.5, -4.0), (-1.5, -4.0))):
+        swing, rise = step_of(i)
+        foot = y + swing
+        if y > 0:
+            knee = (x, y + swing * 0.5 + rise * 0.6, 3.3 + rise * 0.5)
+            leg = smooth_union([tube((x, y - 0.1, 6.4), knee, 1.05, 0.6), tube(knee, (x, foot, 0.8 + rise), 0.56, 0.46)], 0.4)
+        else:  # the hind leg bends: forward to the knee, back to the hock and then straight down
+            knee, hock = (x, y + 0.7 + swing * 0.4, 4.5 + rise * 0.3), (x, y - 0.75 + swing * 0.85, 2.7 + rise * 0.8)
+            leg = smooth_union([tube((x, y, 6.2), knee, 1.5, 1.0), tube(knee, hock, 0.95, 0.52), tube(hock, (x, foot - 0.1, 0.8 + rise), 0.5, 0.46)], 0.45)
+        parts.append((leg, leg_paint))
+        parts.append((smooth_union([ell((x, foot + 0.35, 0.52 + rise), (0.68, 0.95, 0.5)), ell((x - 0.3, foot + 1.0, 0.42 + rise), (0.33, 0.42, 0.36)), ell((x + 0.3, foot + 1.0, 0.42 + rise), (0.33, 0.42, 0.36))], 0.15), flat("#1c1618")))
+
+    body = fur(smooth_union([ell((0, -0.4, 6.9), (2.1, 5.2, 2.15)), ell((0, 3.7, 7.1), (2.15, 2.5, 2.7)), ell((0, -4, 7), (2.35, 2.5, 2.5)),
+                             tube((0, 4.6, 8), (0, 6.6, 9.4), 2.0, 1.75)], 1.2), 0.22, 1.4, 5)
     def coat(p):
-        out = np.tile(colour("#d9722a"), (len(p), 1))
-        out = mix(out, np.tile(colour("#a8501c"), (len(p), 1)), np.clip((p[:, 2] - 7.8) / 1.2, 0, 1) * 0.55)
-        white = np.clip((5.2 - p[:, 2] + (p[:, 1] - 3) * 0.55) / 1, 0, 1)
-        out = mix(out, np.tile(colour("#fbf6ea"), (len(p), 1)), white)
-        return out * (0.86 + strands(p)[..., None] * 0.3)
+        out = fox_coat(p)
+        out = mix(out, fox_coat(p, FOX_DARK), np.clip((p[:, 2] - 8.3) / 1.2, 0, 1) * 0.5)
+        ragged = (noise3(p, 1.6, 6) - 0.5) * 0.9
+        belly = np.clip((5.35 + ragged - p[:, 2]) / 0.35, 0, 1)
+        bib = np.clip((p[:, 1] - 5.0 - np.abs(p[:, 0]) * 0.7 + (8.2 - p[:, 2]) * 0.25 + ragged) / 0.35, 0, 1) * (p[:, 2] < 8.7)
+        return mix(out, np.tile(colour(FOX_WHITE), (len(p), 1)) * (0.94 + strands(p)[..., None] * 0.1), np.maximum(belly, bib))
     parts.append((body, coat))
 
-    # The bushy tail, carried low, with its white tip.
+    # The bushy tail: narrow at the root, fullest past the middle, and a white pointed tip with a ragged edge.
     swing = tail_swing(frame, 3.4)
-    tail = fur(smooth_union([tube((0, -6, 6.6), (swing * 0.45, -10, 5.3), 0.9, 2), tube((swing * 0.45, -10, 5.3), (swing, -14.2, 5.2), 2, 0.8)], 1), 0.55, 1.5, 7)
+    tail = fur(smooth_union([tube((0, -5.6, 7.2), (swing * 0.3, -8.6, 6.0), 0.8, 1.45), tube((swing * 0.3, -8.6, 6.0), (swing * 0.7, -12, 5.4), 1.45, 2.05),
+                             tube((swing * 0.7, -12, 5.4), (swing, -16.4, 6.0), 2.0, 0.25)], 0.9), 0.42, 1.5, 7)
     def tail_paint(p):
-        out = np.tile(colour("#d26c26"), (len(p), 1))
-        out = mix(out, np.tile(colour("#fbf6ea"), (len(p), 1)), np.clip((-12.6 - p[:, 1] + (noise3(p, 1.5, 3) - 0.5)) / 0.5, 0, 1))
-        return out * (0.86 + strands(p)[..., None] * 0.3)
+        out = mix(fox_coat(p), fox_coat(p, FOX_DARK), np.clip((-9.5 - p[:, 1]) / 3, 0, 1) * 0.35)
+        tip = np.clip((-13.1 - p[:, 1] + (noise3(p, 1.3, 3) - 0.5) * 2.6) / 0.25, 0, 1)
+        return mix(out, np.tile(colour(FOX_WHITE), (len(p), 1)) * (0.93 + strands(p)[..., None] * 0.12), tip)
     parts.append((tail, tail_paint))
 
-    def head_paint(p):
-        out = np.tile(colour("#e07d2e"), (len(p), 1))
-        # White cheeks and chin, running up the sides of the muzzle.
-        cheek = np.clip((9.4 - p[:, 2] + (p[:, 1] - 8) * 0.28) / 0.5, 0, 1)
-        return mix(out, np.tile(colour("#fbf6ea"), (len(p), 1)), cheek) * (0.9 + strands(p)[..., None] * 0.2)
-    parts.append((smooth_union([ell((0, 7.2, 10), (2.4, 2.35, 2.05)), tube((0, 8.6, 9.5), (0, 12.2, 8.9), 1.3, 0.52), ell((s := 0, 7.1, 9.2), (2.7, 1.7, 1.3))], 0.8), head_paint))
-    parts.append((ell((0, 12.7, 9), (0.55, 0.45, 0.5)), flat("#141216")))
-    parts += eyes(1.25, 9.1, 10.65, 0.5, "#6b3b12")
-    parts += [(ell((s * 1.28, 9.5, 10.65), (0.27, 0.27, 0.27)), flat("#141216")) for s in (-1, 1)]
+    head_from = len(parts)
+    # The head, with a ruff at each cheek that ends in tufts, and a slim muzzle.
+    ruff = []
     for s in (-1, 1):
-        ear = smooth_union([tube((s * 1.5, 6.7, 11.4), (s * 1.85, 6.5, 15), 1.05, 0.14)], 0.1)
-        parts.append((ear, lambda p: np.where((p[:, 1] < 6.4)[..., None], colour("#1f1a1c"), np.where((p[:, 2] > 13.6)[..., None], colour("#2b2224"), colour("#e8843a")))))
-    return parts
+        ruff += [tube((s * 1.5, 7.4, 9.5), (s * 3.15, 6.0, 8.9), 1.05, 0.12), tube((s * 1.4, 7.4, 9.0), (s * 2.6, 6.2, 7.8), 0.9, 0.12), tube((s * 1.6, 7.2, 10), (s * 3.0, 5.9, 10.1), 0.9, 0.12)]
+    head = smooth_union([ell((0, 7.3, 10.1), (2.25, 2.2, 1.95)), tube((0, 8.7, 9.55), (0, 11.6, 8.95), 1.2, 0.55)] + ruff, 0.45)
+    def head_paint(p):
+        out = fox_coat(p, "#e2762c")
+        side = np.abs(p[:, 0])
+        # White along the lip and over the cheek, red down the bridge of the nose, and a dark streak from the eye to the muzzle.
+        cheek = np.clip((9.1 - p[:, 2] + np.clip(p[:, 1] - 8.2, 0, 3) * 0.2 + np.clip(side - 1.4, 0, 1) * 0.35) / 0.25, 0, 1)
+        streak = (p[:, 1] > 9.3) & (p[:, 1] < 10.9) & (np.abs(p[:, 2] - 9.75 + (p[:, 1] - 9.3) * 0.28) < 0.17) & (side > 0.5)
+        out = np.where(streak[..., None], colour("#8a3f1b"), out)
+        return mix(out, np.tile(colour(FOX_WHITE), (len(p), 1)) * (0.96 + strands(p)[..., None] * 0.06), cheek)
+    parts.append((head, head_paint))
+    parts.append((ell((0, 12.1, 9.15), (0.5, 0.42, 0.44)), flat("#141216")))
+    for s in (-1, 1):
+        eye = ell((s * 1.02, 8.85, 10.25), (0.5, 0.62, 0.56))
+        eye.eye = (s * 1.02, 8.85, 10.25, 0.62)
+        parts.append((eye, flat("#1d1210")))
+        spot = ell((s * 1.2, 9.2, 10.62), (0.19, 0.19, 0.19))
+        spot.spot = True
+        parts.append((spot, flat("#fffaf0")))
+    parts += [fox_ear(s) for s in (-1, 1)]
+    return parts[:head_from] + grow(parts[head_from:], (0, 6.2, 9.2), 1.12)
 
 
 # ------------------------------------------------------------------- bear
 def guovza(frame):
     """A brown bear: heavy, high at the shoulders, its head low and broad with small round ears and a paler muzzle, its coat shaggy and
     darker on the legs."""
-    stride = stride_of(frame, 1.9)
     parts = []
-    for i, (x, y, swing) in enumerate(((3.5, 6, stride), (-3.5, 6, -stride), (3.8, -5.6, -stride), (-3.8, -5.6, stride))):
+    dark = lambda p: np.tile(colour("#46301d"), (len(p), 1)) * (0.88 + strands(p)[..., None] * 0.24)
+    for i, (x, y) in enumerate(((3.1, 6), (-3.1, 6), (3.3, -5.8), (-3.3, -5.8))):
+        swing, rise = step_of(i)
         foot = y + swing
-        rise = foot_lift(i, 1.5)
-        shaggy = fur(smooth_union([tube((x, y, 10), (x, y + swing * 0.6 + rise * 0.6, 3.5 + rise), 2.4, 1.75), ell((x, foot + 0.2, 1.3 + rise), (1.9, 2.5, 1.3))], 0.9), 0.6, 1.3, 9)
-        parts.append((shaggy, lambda p: np.tile(colour("#3b2616"), (len(p), 1)) * (0.8 + strands(p)[..., None] * 0.42)))
-        for claw in (-1, 0, 1):
-            parts.append((ell((x + claw * 0.8, foot + 2.5, 0.55 + rise), (0.3, 0.55, 0.3)), flat("#d8ccb2")))
-    body = fur(smooth_union([ell((0, -1.2, 11.2), (6.2, 9.8, 6.6)), ell((0, 5, 13.4), (5.3, 4.6, 5.5)), ell((0, -7, 11), (5.5, 4.4, 5.6))], 2.4), 1.2, 0.9, 11)
+        knee = (x, y + swing * 0.5 + (0.7 if y < 0 else 0) + rise * 0.6, 5.6 + rise * 0.5)
+        shaggy = fur(smooth_union([tube((x, y, 11), knee, 3 if y < 0 else 2.5, 2.05), tube(knee, (x, foot - 0.1, 1.9 + rise), 2, 1.5)], 0.9), 0.35, 1.3, 9)
+        parts.append((shaggy, lambda p: mix(dark(p), np.tile(colour("#6b4526"), (len(p), 1)) * (0.88 + strands(p)[..., None] * 0.24), np.clip((p[:, 2] - 6.5) / 2.5, 0, 1))))
+        parts.append((ell((x, foot + 0.7, 1.1 + rise), (1.75, 2.3, 1.1)), dark))
+        for claw in (-1, -0.33, 0.33, 1):
+            parts.append((tube((x + claw * 1.05, foot + 2.5, 0.9 + rise), (x + claw * 1.1, foot + 3.5, 0.35 + rise), 0.26, 0.1), flat("#d8ccb2")))
+    body = fur(smooth_union([ell((0, -1.2, 11.2), (5.3, 9, 5.7)), ell((0, 4.6, 13), (4.9, 4.3, 5.6)), ell((0, -6.4, 11.2), (5.2, 4.4, 5.5)), tube((0, 6, 12.8), (0, 9.8, 12.2), 4.2, 3.4)], 2.4), 0.7, 0.9, 11)
     def coat(p):
         out = np.tile(colour("#6b4526"), (len(p), 1))
         out = mix(out, np.tile(colour("#8c6236"), (len(p), 1)), np.clip((p[:, 2] - 13) / 4, 0, 1) * 0.8)  # sun-bleached along the back
         out = mix(out, np.tile(colour("#4a2e19"), (len(p), 1)), np.clip((8 - p[:, 2]) / 3, 0, 1))
-        clump = noise3(p, 0.9, 2)
-        return out * (0.74 + strands(p)[..., None] * 0.28 + clump[..., None] * 0.28)
+        return out * (0.8 + strands(p)[..., None] * 0.2 + noise3(p, 0.9, 2)[..., None] * 0.2)
     parts.append((body, coat))
-    parts.append((ell((tail_swing(frame, 0.7), -11.4, 12.5), (1.1, 1, 1)), flat("#5a3a20")))
+    parts.append((ell((tail_swing(frame, 0.7), -11, 12.8), (1.1, 1, 1)), flat("#5a3a20")))
+    head_from = len(parts)
     def head_paint(p):
-        out = np.tile(colour("#6b4526"), (len(p), 1))
-        out = mix(out, np.tile(colour("#a07a4e"), (len(p), 1)), np.clip((p[:, 1] - 12.8) / 1.3, 0, 1))
-        return out * (0.82 + strands(p)[..., None] * 0.36)
-    head = fur(smooth_union([ell((0, 10.8, 11.8), (4, 3.6, 3.4)), ell((0, 14, 10.8), (2.2, 2.6, 1.9)), tube((0, 6.5, 13), (0, 10, 12.3), 4.4, 3.4)], 1.4), 0.6, 1.3, 13)
-    parts.append((head, head_paint))
-    parts.append((ell((0, 16.4, 11.2), (1, 0.7, 0.75)), flat("#17120f")))
-    parts += eyes(2, 13, 13, 0.6)
-    for s in (-1, 1):
-        parts.append((ell((s * 3.2, 9.6, 15), (1.25, 0.75, 1.25)), lambda p: np.tile(colour("#4a2e19"), (len(p), 1))))
-        parts.append((ell((s * 3.2, 10.1, 14.9), (0.7, 0.4, 0.7)), flat("#2b1a10")))
-    return parts
+        out = np.tile(colour("#734b2a"), (len(p), 1))
+        out = mix(out, np.tile(colour("#b08a5c"), (len(p), 1)), np.clip((p[:, 1] - 13.4) / 0.9, 0, 1))
+        return out * (0.9 + strands(p)[..., None] * 0.2)
+    parts.append((fur(smooth_union([ell((0, 10.9, 12.2), (3.5, 3.1, 3.1)), tube((0, 12.8, 11.5), (0, 16, 10.9), 2, 1.45), ell((2, 10.6, 11), (1.7, 2, 1.8)), ell((-2, 10.6, 11), (1.7, 2, 1.8))], 0.9), 0.25, 1.3, 13), head_paint))
+    parts.append((ell((0, 17.3, 11.6), (1.05, 0.7, 0.8)), flat("#17120f")))
+    parts += eyes(1.62, 13.1, 13.2, 0.7)
+    parts += [ear(s, (2.35, 10.2, 14.3), 1.9, 1.45, "#4a2e19", "#5a3a20", "#8a6844", round_top=True, thick=0.42, tip=9) for s in (-1, 1)]
+    return parts[:head_from] + grow(parts[head_from:], (0, 9, 12), 1.06)
 
 
 # --------------------------------------------------------------- ptarmigan
 def rievssat(frame):
     """A willow ptarmigan in summer: mottled red-brown above with white wings and belly, feathered white feet, and a red comb over the eye.
     Frame 0 stands, 3 and 4 beat the wings, and 5 pecks."""
-    peck = frame == 5
     parts = []
     for s in (-1, 1):
-        parts.append((tube((s * 1, 0.3, 2.8), (s * 1.1, 0.7, 0.7), 0.62, 0.55), flat("#f4f0e4")))
-        parts.append((ell((s * 1.1, 1.3, 0.45), (0.65, 1.15, 0.42)), flat("#efe9da")))
-    body = fur(smooth_union([ell((0, -0.4, 4.6), (2.9, 4, 2.9)), ell((0, 2, 5.5), (2.3, 2.3, 2.3))], 1.2), 0.25, 2.2, 3)
+        parts.append((fur(tube((s * 1, 0.2, 2.8), (s * 1.1, 0.5, 0.8), 0.72, 0.56), 0.15, 2, 3), flat("#f6f2e6")))
+        parts.append((smooth_union([ell((s * 1.1, 1.1, 0.45), (0.6, 1.1, 0.42))] + [ell((s * 1.1 + c, 1.9, 0.38), (0.28, 0.5, 0.32)) for c in (-0.4, 0.4)], 0.2), flat("#efe9da")))
     def feathers(p):
-        out = np.tile(colour("#8f4f26"), (len(p), 1))
         scale = value_noise(p[:, 0] * 2.4, p[:, 1] * 2.4 + p[:, 2] * 1.3)
-        out = np.where((scale > 0.62)[..., None], colour("#4a2a16"), out)
-        out = np.where((scale < 0.3)[..., None], colour("#c07a3c"), out)
-        return mix(out, np.tile(colour("#f6f2e6"), (len(p), 1)), np.clip((3.6 - p[:, 2]) / 0.8, 0, 1))
-    parts.append((body, feathers))
-    parts.append((tube((0, -4, 5), (0, -6.2, 5.6), 1.15, 0.5), flat("#2a2020")))  # the dark tail
-    # The wings: folded against the sides, or out and beating.
-    white = lambda p: np.tile(colour("#f6f2e6"), (len(p), 1)) * (0.9 + value_noise(p[:, 0] * 2, p[:, 1] * 2)[..., None] * 0.18)
-    for s in (-1, 1):
-        if frame in AIR:
-            rise, part = WING_BEAT[frame]
-            tip_z = 5.8 + 6.2 * rise
-            elbow_z = 5.8 + (tip_z - 5.8) * part + (0.9 if frame == 33 else 0)
-            wing = smooth_union([tube((s * 2.2, 0.5, 5.8), (s * 5.6, 0.2, elbow_z), 1.5, 1.25), tube((s * 5.6, 0.2, elbow_z), (s * 9, -0.6, tip_z), 1.25, 0.5)], 0.6)
-            flat_wing = lambda p, w=wing: np.maximum(w(p), np.abs(p[:, 1] - 0) - 2.2)
-            parts.append((flat_wing, white))
-        else:
-            parts.append((ell((s * 2.75, -0.8, 4.9), (0.75, 3, 1.6)), white))
-    head_at = (0, 4.3, 4.1) if peck else (0, 3.6, 7.9)
-    def head_paint(p):
-        return feathers(p + np.array([0, 0, 10]))
-    parts.append((smooth_union([ell(head_at, (1.55, 1.7, 1.5)), tube((0, 2.2, 6.4), head_at, 1.6, 1.3)], 0.7), head_paint))
-    hx, hy, hz = head_at
-    parts.append((tube((0, hy + 1.3, hz - 0.1), (0, hy + 2.4, hz - 0.5), 0.46, 0.14), flat("#1c1a1a")))
-    parts += eyes(1.15, hy + 0.5, hz + 0.3, 0.38)
-    for s in (-1, 1):
-        parts.append((ell((s * 1.05, hy + 0.3, hz + 0.95), (0.42, 0.85, 0.3)), flat("#d4301f")))  # the comb
-    return parts
+        out = np.tile(colour("#94532a"), (len(p), 1))
+        out = np.where((scale > 0.66)[..., None], colour("#5a331b"), out)
+        out = np.where((scale < 0.28)[..., None], colour("#c4803f"), out)
+        return mix(out, np.tile(colour("#f8f4e8"), (len(p), 1)), np.clip((3.9 - p[:, 2]) / 0.5, 0, 1))
+    parts.append((smooth_union([ell((0, -0.6, 4.7), (2.7, 3.8, 2.7)), ell((0, 1.8, 5.2), (2.35, 2.3, 2.4))], 1.2), feathers))
+    parts.append((smooth_union([tube((0, -3.6, 5), (s * 0.8, -6.6, 5.7), 0.9, 0.45) for s in (-1, 1)], 0.4), flat("#2a2020")))  # the dark tail
+    white = lambda p: np.tile(colour("#f8f4e8"), (len(p), 1))
+    parts += bird_wings(frame, 2.5, -0.4, 5.1, 7.4, white, (0.62, 2.7, 1.5))
+    plain = lambda p: np.where((value_noise(p[:, 0] * 2.6, p[:, 2] * 2.6 + p[:, 1]) > 0.7)[..., None], colour("#6b3d20"), colour("#a55f30"))
+    head = [(smooth_union([ell((0, 3.7, 8.2), (1.5, 1.65, 1.45)), tube((0, 2, 6), (0, 3.4, 8), 1.7, 1.25)], 0.7), plain),
+            (smooth_union([tube((0, 5, 8.1), (0, 5.9, 7.8), 0.46, 0.34), tube((0, 5.9, 7.8), (0, 6.2, 7.3), 0.3, 0.12)], 0.1), flat("#1c1a1a")), *eyes(0.98, 4.55, 8.5, 0.42),
+            *[(ell((s * 0.92, 4.2, 9.3), (0.3, 0.68, 0.28)), flat("#dc3420")) for s in (-1, 1)]]  # the comb
+    return parts + shifted(head, *head_at(frame, 0.8, 4))
 
 
 # ------------------------------------------------- the other forest animals
 # Their colours are those the game's earlier models had in src/models.js. Their likeness is from general knowledge, unchecked.
 def beana(frame):
     """A dog, tan with a paler chest and muzzle and dark hanging ears. Its tail stands up and wags."""
-    stride = stride_of(frame, 1.6)
-    parts = walkers((1.7, 4), 5.8, 3, 1.05, 0.72, (0.85, 1.25, 0.6), stride, "#a87c4e", "#8f6a42")
-    def coat(p):
-        out = np.tile(colour("#b88a5a"), (len(p), 1))
-        out = mix(out, np.tile(colour("#8f6a42"), (len(p), 1)), np.clip((p[:, 2] - 8) / 1.5, 0, 1) * 0.6)
-        out = mix(out, np.tile(colour("#e0c49c"), (len(p), 1)), np.clip((6 - p[:, 2] + (p[:, 1] - 3) * 0.4) / 1, 0, 1))
-        return out * (0.86 + strands(p)[..., None] * 0.3)
-    parts.append((fur(smooth_union([ell((0, -0.5, 6.8), (2.8, 6.2, 2.9)), ell((0, 4, 7.2), (2.5, 2.6, 2.9)), tube((0, 5, 8), (0, 7.2, 9.8), 2.2, 1.9)], 1.4), 0.4, 1.4, 3), coat))
-    swing = tail_swing(frame, 3.2)
-    parts.append((fur(smooth_union([tube((0, -6, 8), (swing * 0.5, -8.6, 11), 0.95, 0.85), tube((swing * 0.5, -8.6, 11), (swing, -8.8, 13.6), 0.85, 0.4)], 0.5), 0.3, 1.8, 5), shaded_fur("#8f6a42")))
-    def head_paint(p):
-        return mix(np.tile(colour("#b88a5a"), (len(p), 1)), np.tile(colour("#e0c49c"), (len(p), 1)), np.clip((p[:, 1] - 9.4) / 1, 0, 1)) * (0.9 + strands(p)[..., None] * 0.2)
-    parts.append((smooth_union([ell((0, 7.6, 10.2), (2.6, 2.8, 2.4)), tube((0, 9.4, 9.6), (0, 12.2, 9.1), 1.45, 1.05)], 0.8), head_paint))
-    parts.append((ell((0, 13, 9.4), (0.75, 0.5, 0.62)), flat("#17141a")))
-    parts += eyes(1.55, 9.2, 10.85, 0.56, "#3b2412")
-    for s in (-1, 1):
-        parts.append((tube((s * 2, 7, 12), (s * 2.9, 6.7, 9.2), 1, 0.75), shaded_fur("#7a5a38")))
-    return parts
+    return canine(frame, PLAIN_DOG)
 
 
 def njoammil(frame):
     """A mountain hare, grey-white: long hind feet, a white scut, and long ears with dark tips."""
-    reach = 1.5 if frame == 1 else 0
+    hop = hop_of(frame)
+    stretch = 0 if hop is None else np.sin(2 * np.pi * hop)  # long as it takes off, and gathered under itself as it lands
+    reach, back = 1.7 * stretch, 2.9 * stretch if stretch > 0 else 1.6 * stretch
+    up = 0.6 * abs(stretch)
     parts = []
+    grey = lambda p: hair(p, "#cdc8ba", 0.16, 0.14)
     for s in (-1, 1):
-        parts.append((smooth_union([ell((s * 2.6, -3, 2.8 + (0.6 if frame == 1 else 0)), (1.5, 3, 2.4)), ell((s * 2.5, -1.4 - reach, 0.6), (1, 3.2, 0.6))], 0.8), shaded_fur("#c9c5b8")))
-        parts.append((tube((s * 1.4, 3, 4), (s * 1.4, 3.9 + reach, 0.8), 0.75, 0.6), shaded_fur("#d8d4c8")))
-    parts.append((fur(smooth_union([ell((0, -0.5, 5.8), (3.2, 5.2, 3.6)), ell((0, 3, 7), (2.4, 2.6, 2.8))], 1.4), 0.55, 1.4, 3), lambda p: mix(np.tile(colour("#c4bfae"), (len(p), 1)), np.tile(colour("#f4f1e8"), (len(p), 1)), np.clip((5 - p[:, 2]) / 2, 0, 1)) * (0.84 + strands(p)[..., None] * 0.32)))
-    parts.append((fur(ell((0, -6, 6.5), (1.6, 1.4, 1.6)), 0.5, 1.8, 7), flat("#fbf8ee")))
-    parts.append((fur(smooth_union([ell((0, 5, 9.6), (2.3, 2.8, 2.3)), ell((0, 6.8, 9.1), (1.3, 1.5, 1.2))], 0.8), 0.25, 1.8, 5), shaded_fur("#d6d1c3")))
-    parts.append((ell((0, 8, 9.2), (0.6, 0.42, 0.5)), flat("#d98a94")))
-    parts += eyes(1.7, 6.1, 10.3, 0.62, "#2a1a10")
-    for s in (-1, 1):
-        ear = tube((s * 1, 4, 11.5), (s * 1.5, 2.6, 18), 0.95, 0.65)
-        parts.append((ear, lambda p: np.where((p[:, 2] > 16.8)[..., None], colour("#22222c"), np.where((p[:, 1] > 3.6)[..., None], colour("#e8b8c0"), colour("#c9c5b8")))))
+        parts.append((smooth_union([ell((s * 2.2, -3, 3.5 + up), (1.35, 2.7, 2.7)), tube((s * 2.4, -4.4 - back * 0.5, 1.6 + up * 0.5), (s * 2.3, -1.2 - back * 1.5, 0.75), 0.75, 0.7), ell((s * 2.3, 0.1 - back * 1.5, 0.62), (0.78, 1.5, 0.6))], 0.7),
+                      lambda p: mix(tone("#f2eee4")(p), grey(p), np.clip((p[:, 2] - 1.2) / 0.8, 0, 1))))
+        parts.append((smooth_union([tube((s * 1.2, 3, 5), (s * 1.15, 3.8 + reach, 1), 0.85, 0.5), ell((s * 1.15, 4.3 + reach, 0.55), (0.6, 0.95, 0.5))], 0.4), lambda p: mix(tone("#f2eee4")(p), grey(p), np.clip((p[:, 2] - 1.4) / 0.8, 0, 1))))
+    parts.append((fur(smooth_union([ell((0, -2, 5.9), (2.7, 4, 3.5)), ell((0, 2, 6.4), (2.2, 3, 2.7)), tube((0, 3, 7), (0, 4.4, 8.6), 1.9, 1.6)], 1.4), 0.3, 1.4, 3), lambda p: mix(grey(p), np.tile(colour("#f8f5ec"), (len(p), 1)), np.clip((4.9 - p[:, 2] + np.clip(p[:, 1] - 3, 0, 3) * 0.6) / 0.8, 0, 1))))
+    parts.append((fur(ell((0, -6.1, 6.2), (1.35, 1.25, 1.5)), 0.3, 1.8, 7), flat("#fdfaf2")))
+    parts.append((smooth_union([ell((0, 5, 9.8), (1.9, 2.3, 1.95)), ell((0, 6.9, 9.2), (1.15, 1.15, 1)), ell((1.1, 5.5, 9), (1, 1.3, 1)), ell((-1.1, 5.5, 9), (1, 1.3, 1))], 0.6), lambda p: mix(hair(p, "#d2ccbd", 0.12, 0.1), tone("#f8f5ec")(p), np.clip((9 - p[:, 2] + np.clip(p[:, 1] - 6.4, 0, 2) * 0.5) / 0.4, 0, 1))))
+    parts.append((ell((0, 7.95, 9.5), (0.42, 0.3, 0.32)), flat("#d98a94")))
+    parts += eyes(1.42, 6, 10.3, 0.66)
+    parts += [ear(s, (0.8, 4.3, 11), 7, 1.05, "#22222c", "#d2ccbd", "#efc4c8", turn=10, lean=0.1, tip=5.8, round_top=True, tilt=0.22) for s in (-1, 1)]
     return parts
 
 
 def oarri(frame):
     """A red squirrel: rusty red, a white front, tufted ears, and a great bushy tail standing clear of the back in an S."""
-    rise = 1 if frame == 1 else 0
+    rise, hop = 0, hop_of(frame)
     parts = []
     for s in (-1, 1):
-        parts.append((ell((s * 1.6, 0.8, 0.8), (1.1, 2.2, 0.8)), shaded_fur("#6e3218")))
-        parts.append((tube((s * 1.3, 2.4, 8 + rise), (s * 0.8, 3.8, 6.4 + rise), 0.56, 0.44), shaded_fur("#6e3218")))
+        parts.append((smooth_union([ell((s * 1.75, -0.6, 2.4), (1.15, 2.1, 2.1)), ell((s * 1.6, 1.6, 0.6), (0.75, 1.7, 0.55))], 0.6), lambda p: mix(tone("#7a3a1c")(p), hair(p, "#b0552a"), np.clip((p[:, 2] - 1) / 0.6, 0, 1))))
+        parts.append((smooth_union([tube((s * 1.35, 1.8, 8 + rise), (s * 1.3, 3.4, 6.7 + rise), 0.62, 0.46), tube((s * 1.3, 3.4, 6.7 + rise), (s * 0.5, 4.2, 7.3 + rise), 0.44, 0.36)], 0.2), shaded_fur("#8a4320", 0.16)))
     def coat(p):
-        out = np.tile(colour("#a84d24"), (len(p), 1))
-        return mix(out, np.tile(colour("#f6eedc"), (len(p), 1)), np.clip((p[:, 1] - 1.6 - np.abs(p[:, 0]) * 0.3) / 0.5, 0, 1)) * (0.86 + strands(p)[..., None] * 0.3)
-    parts.append((fur(smooth_union([ell((0, -1, 3.8), (2.6, 3, 3.4)), ell((0, 1, 7.4 + rise), (2, 2.1, 3.4))], 1.2), 0.3, 1.8, 3), coat))
-    parts.append((smooth_union([ell((0, 2.2, 11.4 + rise), (2.1, 2.4, 2)), tube((0, 3.8, 11 + rise), (0, 5.2, 10.6 + rise), 1, 0.6)], 0.7), shaded_fur("#b85a2a")))
-    parts.append((ell((0, 5.7, 10.7 + rise), (0.42, 0.3, 0.36)), flat("#22222c")))
-    parts += eyes(1.45, 3.4, 12 + rise, 0.56)
+        return mix(hair(p, "#b0552a"), np.tile(colour("#faf3e4"), (len(p), 1)), np.clip((p[:, 1] - 1.2 - np.abs(p[:, 0]) * 0.55) / 0.35, 0, 1))
+    parts.append((fur(smooth_union([ell((0, -0.6, 3.8), (2.2, 2.7, 3.2)), ell((0, 0.9, 7.2 + rise), (1.75, 1.8, 2.9))], 1.2), 0.18, 1.8, 3), coat))
+    if hop is None:
+        parts.append((ell((0, 4.4, 7.7), (0.72, 0.6, 0.8)), flat("#8a5a2e")))  # a cone or a nut between the paws
+    parts.append((smooth_union([ell((0, 1.9, 11.4 + rise), (1.95, 2.1, 1.85)), tube((0, 3.4, 11 + rise), (0, 4.5, 10.7 + rise), 0.95, 0.62), ell((1, 2.9, 10.7 + rise), (0.9, 1.1, 0.85)), ell((-1, 2.9, 10.7 + rise), (0.9, 1.1, 0.85))], 0.5),
+                  lambda p: mix(hair(p, "#bd6030"), tone("#faf3e4")(p), np.clip((10.6 + rise - p[:, 2] + np.clip(p[:, 1] - 3, 0, 2) * 0.2) / 0.3, 0, 1))))
+    parts.append((ell((0, 5.1, 10.95 + rise), (0.36, 0.28, 0.3)), flat("#22222c")))
+    parts += eyes(1.32, 3, 11.8 + rise, 0.64)
     for s in (-1, 1):
-        parts.append((tube((s * 1.2, 1.6, 13 + rise), (s * 1.5, 1.2, 15.9 + rise), 0.72, 0.15), shaded_fur("#6e3218")))
+        parts.append(ear(s, (1.15, 1.4, 12.7 + rise), 2, 0.85, "#7a3a1c", "#a04e26", "#e8c0a0", thick=0.24))
+        parts.append((tube((s * 1.5, 1.3, 14.2 + rise), (s * 1.8, 0.9, 16.4 + rise), 0.42, 0.1), flat("#6e3218")))
     swing = tail_swing(frame, 2)
-    tail = fur(smooth_union([tube((0, -3, 2), (swing * 0.4, -7, 4), 1, 2.7), tube((swing * 0.4, -7, 4), (swing, -7.6, 10), 2.7, 2.5), tube((swing, -7.6, 10), (swing * 0.8, -5, 13.5), 2.5, 1)], 1), 0.9, 1.4, 5)
-    parts.append((tail, shaded_fur("#d9783a", 0.4)))
+    tail = fur(smooth_union([tube((0, -2.6, 1.6), (swing * 0.3, -5.6, 3.2), 0.8, 2), tube((swing * 0.3, -5.6, 3.2), (swing * 0.8, -6.4, 9.5), 2.1, 2.5), tube((swing * 0.8, -6.4, 9.5), (swing, -7, 13.4), 2.5, 1.7), tube((swing, -7, 13.4), (swing, -9.4, 14.6), 1.7, 0.4)], 1), 0.55, 1.4, 5)
+    parts.append((tail, lambda p: mix(hair(p, "#c86a32", 0.3), tone("#e39a5c")(p), np.clip((np.abs(p[:, 0] - swing * 0.7) - 1.3) / 1.2, 0, 1) * 0.7)))
     return parts
 
 
 def cuoppu(frame):
     """A frog: bright above with dark spots, pale below, and big bulging eyes."""
-    back = 2.5 if frame == 1 else 0
+    hop = hop_of(frame)
+    back = 0 if hop is None else 3.2 * max(0.0, np.sin(np.pi * min(1.0, hop * 1.25)))  # the hind legs push off, trail and are drawn in again
     skin = lambda p: np.where((value_noise(p[:, 0] * 1.1, p[:, 1] * 1.1) > 0.68)[..., None], colour("#23632c"), mix(np.tile(colour("#44a64e"), (len(p), 1)), np.tile(colour("#dcecb4"), (len(p), 1)), np.clip((2.7 - p[:, 2]) / 0.7, 0, 1)))
     parts = []
     for s in (-1, 1):
@@ -465,164 +634,247 @@ def cuoppu(frame):
 
 def sahpan(frame):
     """A mouse, grey with a paler belly: big round pink ears and a long thin pink tail."""
-    parts = walkers((1.1, 2), 1.5, 0.8, 0.5, 0.36, (0.5, 0.7, 0.3), stride_of(frame, 0.9), "#7a7a84", "#d9a0a8")
+    parts = walkers((1.1, 2), 1.5, 0.8, 0.5, 0.36, (0.5, 0.7, 0.3), "#7a7a84", "#d9a0a8")
     parts.append((fur(smooth_union([ell((0, -0.5, 2.9), (2.4, 4.2, 2.6)), tube((0, 2.5, 3.5), (0, 6.3, 2.6), 2, 0.75)], 1.2), 0.25, 2.2, 3), lambda p: mix(np.tile(colour("#92929b"), (len(p), 1)), np.tile(colour("#d8d6d2"), (len(p), 1)), np.clip((1.9 - p[:, 2]) / 0.7, 0, 1)) * (0.86 + strands(p)[..., None] * 0.3)))
     parts.append((ell((0, 7, 2.6), (0.5, 0.38, 0.42)), flat("#d9798a")))
-    parts += eyes(1.3, 4.3, 3.7, 0.5, "#141216")
+    parts += eyes(1.15, 4.4, 3.75, 0.56)
     for s in (-1, 1):
-        parts.append((ell((s * 1.7, 2.6, 5.9), (1.5, 0.45, 1.5)), flat("#a9a0a4")))
-        parts.append((ell((s * 1.7, 2.95, 5.85), (1.05, 0.25, 1.05)), flat("#e4aab2")))
+        parts.append(ear(s, (1.35, 2.9, 4.5), 2.7, 1.55, "#8d8a92", "#a9a0a4", "#ecb4bb", round_top=True, thick=0.24, tip=9))
     swing = tail_swing(frame, 2.4)
     parts.append((smooth_union([tube((0, -4.5, 2.2), (swing * 0.6 + 1, -8, 1.2), 0.42, 0.3), tube((swing * 0.6 + 1, -8, 1.2), (swing - 0.5, -11, 1.8), 0.3, 0.2)], 0.2), flat("#d9a0a8")))
     return parts
 
 
 def gahttu(frame):
-    """A grey tabby cat, with dark stripes, green eyes, and a long tail held up."""
-    parts = walkers((1.6, 3.3), 5.5, 2.8, 0.9, 0.62, (0.72, 1, 0.5), stride_of(frame, 1.4), "#7c7c85", "#6e6e78", "#efece4")
+    """A grey tabby cat, with dark stripes, green eyes, white paws and chest, and a long tail held up."""
     def tabby(p):
-        stripe = np.abs(((p[:, 1] + 0.4 * value_noise(p[:, 0] * 0.8, p[:, 2] * 0.8) + 40) % 2.6) - 1.3) < 0.42
-        out = np.where(stripe[..., None], colour("#55555f"), colour("#92929a"))
-        out = mix(out, np.tile(colour("#e4e2dc"), (len(p), 1)), np.clip((5 - p[:, 2]) / 0.8, 0, 1))
-        return out * (0.88 + strands(p)[..., None] * 0.24)
-    parts.append((fur(smooth_union([ell((0, 0, 6.5), (2.45, 5.7, 2.6)), ell((0, 4.4, 7.4), (2, 2.2, 2.3))], 1.2), 0.3, 1.6, 3), tabby))
+        stripe = np.abs(((p[:, 1] + 0.5 * value_noise(p[:, 0] * 0.8, p[:, 2] * 0.8) + 40) % 2.5) - 1.25) < 0.4
+        out = np.where((stripe & (p[:, 2] > 5.6))[..., None], colour("#56555f"), colour("#96959c"))
+        out = mix(out, np.tile(colour("#f1ede4"), (len(p), 1)), np.clip((5.3 - p[:, 2] + np.clip(p[:, 1] - 4, 0, 3) * 0.9) / 0.5, 0, 1))
+        return out * (0.93 + strands(p)[..., None] * 0.14)
+    def leg_paint(p):
+        ring = np.abs(((p[:, 2] + 40) % 1.6) - 0.8) < 0.24
+        out = np.where((ring & (p[:, 2] > 2))[..., None], colour("#6a6972"), colour("#96959c"))
+        return np.where((p[:, 2] < 1.5)[..., None], colour("#f1ede4"), out)
+    parts = limbs((1.25, 3.5), (1.4, 3.4), 5.6, 1.4, 0.48, leg_paint, (0.62, 0.8, 0.44), "#f1ede4")
+    parts.append((fur(smooth_union([ell((0, 0, 6.6), (1.95, 5.2, 2.05)), ell((0, 3.4, 6.9), (1.95, 2.2, 2.35)), ell((0, -3.4, 6.7), (2.05, 2.3, 2.25)), tube((0, 4, 7.8), (0, 5.6, 9.2), 1.7, 1.5)], 1.2), 0.2, 1.6, 3), tabby))
     swing = tail_swing(frame, 2.8)
-    tail = smooth_union([tube((0, -5.5, 7.5), (swing * 0.4, -8, 12), 0.75, 0.66), tube((swing * 0.4, -8, 12), (swing, -7, 15.6), 0.66, 0.5)], 0.4)
-    parts.append((tail, lambda p: np.where((np.abs(((p[:, 2] + 40) % 2.2) - 1.1) < 0.36)[..., None], colour("#4f4f59"), colour("#8d8d95"))))
-    parts.append((smooth_union([ell((0, 6, 10), (2.6, 2.4, 2.35)), ell((0, 7.5, 9.3), (1.4, 1.2, 1))], 0.7), tabby))
-    parts.append((ell((0, 8.55, 9.5), (0.42, 0.28, 0.32)), flat("#d98a94")))
-    parts += eyes(1.5, 7.35, 10.55, 0.62, "#3f9a3c")
-    parts += [(ell((s * 1.55, 7.86, 10.55), (0.2, 0.16, 0.42)), flat("#141216")) for s in (-1, 1)]
-    for s in (-1, 1):
-        parts.append((tube((s * 1.6, 5.6, 11.6), (s * 2, 5.4, 14.3), 1, 0.15), lambda p: np.where((p[:, 1] > 5.7)[..., None], colour("#e8b8c0"), colour("#6e6e78"))))
-    return parts
+    if frame == 12:
+        tail = smooth_union([tube((0, -5, 6.4), (1.5, -8.6, 5), 0.62, 0.66), tube((1.5, -8.6, 5), (4.5, -10.6, 4.6), 0.66, 0.45)], 0.5)
+    else:
+        tail = smooth_union([tube((0, -5, 7.6), (swing * 0.2, -7.6, 9.2), 0.62, 0.66), tube((swing * 0.2, -7.6, 9.2), (swing * 0.6, -8.6, 13), 0.66, 0.64), tube((swing * 0.6, -8.6, 13), (swing, -7.2, 16.4), 0.64, 0.4)], 0.5)
+    parts.append((tail, lambda p: np.where(((np.abs(((p[:, 2] + 40) % 2) - 1) < 0.36) | (p[:, 2] > 15.4))[..., None], colour("#4f4f59"), colour("#96959c"))))
+    head_from = len(parts)
+    def face(p):
+        side = np.abs(p[:, 0])
+        out = np.where(((np.abs(((side + 40) % 1.1) - 0.1) < 0.2) & (p[:, 2] > 11) & (p[:, 1] > 5.6))[..., None], colour("#56555f"), colour("#96959c"))  # the lines up the forehead
+        out = np.where(((side > 1.9) & (np.abs(((p[:, 2] + 40) % 1.1) - 0.55) < 0.17))[..., None], colour("#5f5e68"), out)  # and over the cheeks
+        return mix(out, np.tile(colour("#f6f2ea"), (len(p), 1)), np.clip((9.75 - p[:, 2] - np.clip(side - 1.2, 0, 2) * 0.8) / 0.3, 0, 1) * (p[:, 1] > 6.6))
+    parts.append((smooth_union([ell((0, 6.2, 10.1), (2.35, 2.05, 2)), ell((-0.5, 7.9, 9.25), (0.8, 0.8, 0.68)), ell((0.5, 7.9, 9.25), (0.8, 0.8, 0.68)), ell((0, 6.4, 9.3), (2.45, 1.6, 1.3))], 0.4), face))
+    parts.append((ell((0, 8.65, 9.72), (0.36, 0.26, 0.27)), flat("#d98a94")))
+    parts += eyes(1.15, 7.65, 10.5, 0.62, "#58b04e")
+    parts += [ear(s, (1.45, 6, 11.5), 2.7, 1.25, "#6e6e78", "#7d7c86", "#ecbcc2", turn=14) for s in (-1, 1)]
+    return parts[:head_from] + grow(parts[head_from:], (0, 5.4, 9), 1.1)
 
 
 def savza(frame):
     """A sheep: curly white wool, and a dark face and legs."""
-    parts = walkers((2.3, 3.5), 4.6, 2.3, 0.82, 0.62, (0.72, 0.95, 0.5), stride_of(frame, 1.3), "#3a3a48", "#2b2b3a")
-    wool = fur(smooth_union([ell((0, 0, 7.6), (4.7, 6.5, 4.7))] + [ell(at, (2.3, 2.3, 2.1)) for at in ((2.6, 3, 10), (-2.6, 3, 10), (2.6, -3, 10), (-2.6, -3, 10), (0, 0, 11.7), (3.9, 0, 7.5), (-3.9, 0, 7.5))], 1.1), 1.4, 1.2, 3)
-    parts.append((wool, lambda p: np.tile(colour("#f2efe4"), (len(p), 1)) * (0.8 + noise3(p, 2.4, 5)[..., None] * 0.4)))
-    parts.append((ell((tail_swing(frame, 1.1), -6.6, 8.6), (1.2, 1.2, 1.5)), flat("#f6f3e8")))
-    parts.append((smooth_union([ell((0, 6.5, 9), (2.1, 2.8, 2.4)), ell((0, 8.4, 8.2), (1.35, 1.3, 1.2))], 0.8), shaded_fur("#3a3a48")))
-    parts.append((fur(ell((0, 5.6, 11.4), (1.9, 1.7, 1.25)), 0.8, 1.6, 7), flat("#fbf8ee")))
-    parts += eyes(1.65, 7.7, 9.7, 0.52, "#c9a032")
-    parts += [(ell((s * 2.8, 5.9, 10), (1.4, 0.6, 0.62)), flat("#3a3a48")) for s in (-1, 1)]
-    return parts
+    parts = limbs((1.9, 3.5), (2, 3.5), 5.4, 1.2, 0.56, shaded_fur("#3a3a48", 0.16), (0.7, 0.92, 0.5), "#24242f", hoof=True, bend=0.8)
+    bumps = [(2.6, 3, 9.8), (-2.6, 3, 9.8), (2.6, -3, 9.8), (-2.6, -3, 9.8), (0, 0, 11.2), (3.6, 0, 7.6), (-3.6, 0, 7.6), (0, 4.4, 9.6), (0, -4.8, 9.6), (3, 3.6, 6.8), (-3, 3.6, 6.8), (3, -3.8, 6.8), (-3, -3.8, 6.8)]
+    wool = fur(smooth_union([ell((0, 0, 7.8), (4, 6, 4))] + [ell(at, (2, 2, 1.9)) for at in bumps], 0.55), 0.8, 1.2, 3)
+    parts.append((wool, lambda p: mix(np.tile(colour("#d9d3c4"), (len(p), 1)), np.tile(colour("#f8f5ec"), (len(p), 1)), np.clip((p[:, 2] - 4.5) / 3, 0, 1)) * (0.9 + noise3(p, 1.8, 5)[..., None] * 0.2)))
+    parts.append((fur(ell((tail_swing(frame, 1.1), -6.9, 8.2), (1.1, 1.1, 1.6)), 0.4, 1.6, 4), flat("#f6f3e8")))
+    head_from = len(parts)
+    parts.append((smooth_union([ell((0, 6.8, 9.6), (1.75, 2.1, 1.95)), tube((0, 7.8, 9), (0, 9.8, 7.9), 1.4, 1.02)], 0.7), shaded_fur("#3e3e4c", 0.14)))
+    parts += [(ell((s * 0.42, 10.7, 8.15), (0.22, 0.16, 0.2)), flat("#1c1c26")) for s in (-1, 1)]
+    parts.append((fur(smooth_union([ell((0, 5.8, 11.6), (1.6, 1.5, 1.1)), ell((0.9, 6.6, 11.3), (0.9, 0.9, 0.8)), ell((-0.9, 6.6, 11.3), (0.9, 0.9, 0.8))], 0.4), 0.5, 1.6, 7), flat("#fbf8ee")))
+    parts += eyes(1.35, 8, 10.05, 0.58, "#d0a83c")
+    parts += [(smooth_union([tube((s * 1.5, 6.4, 10.5), (s * 2.8, 6.2, 10.3), 0.42, 0.78), tube((s * 2.8, 6.2, 10.3), (s * 4, 6, 9.6), 0.78, 0.15)], 0.3),
+               lambda p: np.where(((p[:, 1] > 6.6) & (np.abs(p[:, 0]) > 2.1))[..., None], colour("#8a7378"), colour("#3a3a48"))) for s in (-1, 1)]
+    return parts[:head_from] + grow(parts[head_from:], (0, 5.6, 9), 1.12)
 
 
 def gussa(frame):
     """A cow: white with brown patches, a pink muzzle and udder, short horns and a long tail with a dark tuft."""
-    parts = walkers((3.2, 6.6), 8, 4, 1.45, 0.92, (1.1, 1.35, 0.8), stride_of(frame, 2), "#e4dfd2", "#d9d4c8", "#3a2f26")
-    parts.append((ell((0, -4, 5.9), (2, 2.3, 1.6)), flat("#eda7a7")))
     def hide(p):
         patch = np.sin(p[:, 0] * 0.6 + p[:, 1] * 0.5) + np.sin(p[:, 1] * 0.7 - p[:, 2] * 0.6) + (noise3(p, 0.5, 3) - 0.5) * 1.1 > 0.6
-        return np.where(patch[..., None], colour("#5f4030"), colour("#eeeae0")) * (0.9 + strands(p)[..., None] * 0.2)
-    parts.append((smooth_union([ell((0, -0.5, 11), (4.9, 9.2, 5)), ell((0, 6, 11.6), (4.1, 4, 4.7)), ell((0, -7, 11.7), (4.3, 3.2, 4.4)), tube((0, 7, 12.5), (0, 10, 14.1), 3, 2.6)], 1.8), hide))
+        return np.where(patch[..., None], colour("#6b4632"), colour("#f1ede3")) * (0.95 + strands(p)[..., None] * 0.1)
+    def leg_paint(p):
+        return np.where((p[:, 2] > 7.2)[..., None], hide(p), colour("#e9e4d8"))
+    parts = limbs((2.7, 6.2), (2.8, 6.3), 9.6, 2.6, 0.86, leg_paint, (1.12, 1.4, 0.8), "#3a2f26", hoof=True, bend=0.9)
+    parts.append((smooth_union([ell((0, -3.6, 6.9), (2, 2.3, 1.6))] + [tube((s * 0.9, y, 6), (s * 1, y, 4.7), 0.42, 0.3) for s in (-1, 1) for y in (-2.9, -4.5)], 0.4), flat("#eda7a7")))
+    parts.append((smooth_union([ell((0, -0.5, 11.4), (4.3, 8.6, 4.5)), ell((0, 5.6, 11.5), (3.8, 3.8, 4.7)), ell((0, -6.4, 12), (4.1, 3.4, 4.1)), tube((0, 7, 12.6), (0, 10, 14.4), 2.9, 2.2)], 1.6), hide))
     swing = tail_swing(frame, 3.2)
-    parts.append((tube((0, -9.2, 14), (swing, -10.3, 6.2), 0.46, 0.34), flat("#5f4030")))
-    parts.append((fur(ell((swing * 1.03, -10.4, 5.2), (0.95, 0.95, 1.6)), 0.5, 2, 3), flat("#3f2a1f")))
+    parts.append((tube((0, -9.2, 14.4), (swing, -10.5, 6.6), 0.46, 0.32), flat("#6b4632")))
+    parts.append((fur(ell((swing * 1.03, -10.6, 5.4), (0.9, 0.9, 1.8)), 0.4, 2, 3), flat("#3f2a1f")))
+    head_from = len(parts)
     def face(p):
-        out = np.where((p[:, 1] < 11)[..., None] & (np.abs(p[:, 0]) > 1.6)[..., None], colour("#5f4030"), colour("#eeeae0"))
-        return mix(out, np.tile(colour("#eda7a7"), (len(p), 1)), np.clip((p[:, 1] - 12.4) / 0.6, 0, 1))
-    parts.append((smooth_union([ell((0, 10, 14.2), (2.8, 3.8, 2.8)), tube((0, 12.5, 13.2), (0, 14.2, 12.7), 2, 1.8)], 0.9), face))
-    parts += [(ell((s * 0.8, 15.75, 13), (0.4, 0.22, 0.42)), flat("#3a2226")) for s in (-1, 1)]
-    parts += eyes(2.25, 11.5, 15, 0.56)
+        side = np.abs(p[:, 0])
+        out = np.where(((p[:, 1] < 13.2) & (side > 0.95))[..., None], colour("#6b4632"), colour("#f4f0e6"))  # a white blaze between brown cheeks
+        return mix(out, np.tile(colour("#eeb0ae"), (len(p), 1)), np.clip((p[:, 1] - 14) / 0.4, 0, 1))
+    parts.append((smooth_union([ell((0, 10.6, 14.6), (2.35, 2.6, 2.5)), tube((0, 11.8, 14), (0, 15, 12.5), 2, 1.55), ell((0, 15.2, 12.4), (1.85, 1.2, 1.35))], 0.8), face))
+    parts += [(ell((s * 0.85, 16.25, 12.75), (0.38, 0.26, 0.34)), flat("#5a2f34")) for s in (-1, 1)]
+    parts += eyes(1.8, 12.1, 15.3, 0.7)
     for s in (-1, 1):
-        parts.append((ell((s * 3.4, 8.5, 15.6), (1.45, 0.6, 0.75)), flat("#5f4030")))
-        parts.append((tube((s * 1.6, 9, 16.5), (s * 2.7, 9, 19.2), 0.5, 0.18), flat("#d9c9a4")))
-    return parts
+        parts.append((smooth_union([tube((s * 2, 9.6, 15.9), (s * 3.4, 9.4, 15.8), 0.6, 0.98), tube((s * 3.4, 9.4, 15.8), (s * 5, 9.2, 15.2), 0.98, 0.2)], 0.3),
+                      lambda p: np.where(((p[:, 1] > 9.8) & (np.abs(p[:, 0]) > 2.7))[..., None], colour("#e6aaa6"), colour("#6b4632"))))
+        parts.append((smooth_union([tube((s * 1.3, 9.6, 16.8), (s * 2.7, 9.6, 17.9), 0.52, 0.42), tube((s * 2.7, 9.6, 17.9), (s * 3, 10.1, 19.5), 0.42, 0.12)], 0.3),
+                      lambda p: mix(tone("#e2d3ae")(p), tone("#5a4a38")(p), np.clip((p[:, 2] - 18.7) / 0.5, 0, 1))))
+    return parts[:head_from] + grow(parts[head_from:], (0, 9.5, 14), 1.08)
 
 
 def spiidni(frame):
     """A pig: pink, with a broad snout, flopping ears and a curly tail."""
-    parts = walkers((2.1, 3.5), 3.8, 1.9, 0.95, 0.72, (0.8, 0.9, 0.5), stride_of(frame, 1.2), "#e0999b", "#c97f84", "#6e4a4a")
-    skin = lambda p: np.tile(colour("#eda7a7"), (len(p), 1)) * (0.94 + value_noise(p[:, 0] * 1.5, p[:, 1] * 1.5)[..., None] * 0.12)
-    parts.append((smooth_union([ell((0, -0.2, 6.6), (4, 6.8, 3.9)), ell((0, 5, 7.2), (3.2, 3, 3.2))], 1.6), skin))
+    skin = lambda p: mix(tone("#e39a9c")(p), tone("#f2b3b0")(p), np.clip((p[:, 2] - 4) / 4, 0, 1)) * (0.97 + value_noise(p[:, 0] * 1.5, p[:, 1] * 1.5)[..., None] * 0.06)
+    parts = limbs((1.75, 3.7), (1.85, 3.7), 5, 1.6, 0.66, skin, (0.78, 0.9, 0.5), "#7a5050", hoof=True, bend=0.8)
+    parts.append((smooth_union([ell((0, -0.4, 6.9), (3.5, 6.2, 3.45)), ell((0, 4, 7.1), (3, 3, 3.2)), ell((0, -4, 7.1), (3.3, 3, 3.3))], 1.6), skin))
     swing = tail_swing(frame, 1.2)
-    parts.append((smooth_union([tube((0, -6.6, 8), (1 + swing, -8, 9.4), 0.45, 0.4), tube((1 + swing, -8, 9.4), (swing - 0.4, -8.6, 10.3), 0.4, 0.34), tube((swing - 0.4, -8.6, 10.3), (0.6 + swing, -8.2, 11), 0.34, 0.25)], 0.2), flat("#c97f84")))
-    parts.append((smooth_union([ell((0, 6.5, 7.3), (3, 2.8, 2.8)), tube((0, 8, 6.8), (0, 10.3, 6.8), 1.8, 1.7)], 0.8), skin))
-    parts.append((ell((0, 11.5, 6.8), (1.7, 0.5, 1.4)), flat("#d9798a")))
-    parts += [(ell((s * 0.6, 11.95, 6.8), (0.36, 0.2, 0.42)), flat("#8e4a55")) for s in (-1, 1)]
-    parts += eyes(1.85, 8.3, 8.3, 0.5)
-    parts += [(tube((s * 2, 5.5, 9.4), (s * 3.1, 7, 10.8), 1.15, 0.3), flat("#c97f84")) for s in (-1, 1)]
-    return parts
+    curl = [(0, -6.6, 8.6), (1.1, -7.6, 9), (1.2, -8.2, 10.1), (0, -8.3, 10.7), (-0.8, -8, 9.9), (0.1, -8.6, 9.3)]
+    parts.append((smooth_union([tube((a[0] + swing * k / 5, a[1], a[2]), (b[0] + swing * (k + 1) / 5, b[1], b[2]), 0.36, 0.33) for k, (a, b) in enumerate(zip(curl, curl[1:]))], 0.12), flat("#d98a8e")))
+    head_from = len(parts)
+    parts.append((smooth_union([ell((0, 6.9, 7.9), (2.55, 2.5, 2.45)), tube((0, 8.6, 7.4), (0, 10.4, 7), 1.6, 1.3), ell((1.4, 7.4, 6.8), (1.2, 1.4, 1.3)), ell((-1.4, 7.4, 6.8), (1.2, 1.4, 1.3))], 0.7), skin))
+    parts.append((ell((0, 11.6, 7.1), (1.5, 0.5, 1.25)), flat("#e0868f")))
+    parts += [(ell((s * 0.55, 12.03, 7.15), (0.3, 0.2, 0.42)), flat("#8e4a55")) for s in (-1, 1)]
+    parts += eyes(1.35, 8.75, 8.75, 0.55)
+    # Ears that stand and then fold forwards over the brow.
+    parts += [(smooth_union([tube((s * 1.6, 6.4, 9.7), (s * 2.5, 6.8, 11.2), 0.85, 0.85), tube((s * 2.5, 6.8, 11.2), (s * 2.9, 8.9, 10.5), 0.85, 0.15)], 0.3), lambda p: np.where((p[:, 1] > 7.2)[..., None], colour("#e0909a"), colour("#eaa3a3"))) for s in (-1, 1)]
+    return parts[:head_from] + grow(parts[head_from:], (0, 5.5, 7.4), 1.06)
 
 
 def goahppil(frame):
     """A capercaillie hen: mottled brown, a rusty breast, and a barred rounded tail."""
-    feathers = speckled(["#4f3d2a", "#7a5c3e", "#9c7650", "#b78f62"])
-    parts = [] if frame in AIR else bird_legs(1.5, 4, "#6b5338")
-    parts.append((smooth_union([ell((0, -0.5, 8.5), (5, 7.5, 5.2)), ell((0, 4.5, 8.5), (3.5, 2.8, 3.6))], 1.6), lambda p: mix(feathers(p), np.tile(colour("#c47a3a"), (len(p), 1)) * (0.85 + value_noise(p[:, 0] * 2, p[:, 2] * 2)[..., None] * 0.3), np.clip((p[:, 1] - 3.8) / 1, 0, 1))))
-    parts.append((tube((0, -6.5, 8.5), (0, -10.5, 7), 1.2, 2.3), lambda p: np.where((np.abs(((p[:, 1] + 40) % 1.7) - 0.85) < 0.32)[..., None], colour("#2f2418"), colour("#7a5c3e"))))
-    parts += bird_wings(frame, 4.6, -1, 9.5, 12, speckled(["#4f3d2a", "#6b5338", "#8a6a48"]), (0.9, 5.5, 3.2))
-    down = (2, 8) if frame == 5 else (0, 0)
-    head = [(smooth_union([tube((0, 5, 11), (0, 6.5, 15), 2, 1.5), ell((0, 7, 16), (2, 2.4, 1.9))], 0.8), feathers),
-            (tube((0, 8.8, 16), (0, 10.3, 15.5), 0.7, 0.28), flat("#d9c9a4")), *eyes(1.5, 8, 16.6, 0.42)]
-    return parts + shifted(head, *down)
+    feathers = speckled(["#5a4530", "#7a5c3e", "#9c7650", "#b78f62"])
+    parts = [] if frame in AIR else bird_legs(1.4, 4, "#8a7660")
+    def coat(p):
+        rust = np.tile(colour("#cd8240"), (len(p), 1)) * np.where((((p[:, 2] * 1.1 + np.abs(p[:, 0]) * 0.4) % 1.3) < 0.26)[..., None], 0.78, 1)
+        return mix(feathers(p), rust, np.clip((p[:, 1] - 3 - np.abs(p[:, 0]) * 0.3) / 0.7, 0, 1))
+    parts.append((smooth_union([ell((0, -0.9, 8.2), (4.1, 6.6, 4.4)), ell((0, 3.2, 8.9), (3.5, 3.2, 3.8))], 1.6), coat))
+    parts.append((smooth_union([tube((0, -6, 8.6), (c, -11.2 + abs(c) * 0.35, 7.6), 1, 0.75) for c in (-2, -0.7, 0.7, 2)], 0.4), lambda p: np.where((np.abs(((p[:, 1] + 40) % 1.5) - 0.75) < 0.26)[..., None], colour("#3a2c1e"), colour("#8d6b46"))))
+    parts += bird_wings(frame, 3.9, -1.2, 9.2, 12, speckled(["#5a4530", "#7a5c3e", "#94724c"]), (0.8, 4.8, 2.6))
+    head = [(smooth_union([tube((0, 4.2, 11), (0, 6, 14.8), 2.1, 1.35), ell((0, 6.5, 15.7), (1.65, 2, 1.6))], 0.8), lambda p: mix(tone("#cd8240")(p), speckled(["#7a5c3e", "#9c7650", "#b78f62"])(p), np.clip((p[:, 2] - 13) / 1.2, 0, 1))),
+            (smooth_union([tube((0, 8, 15.7), (0, 9.2, 15.4), 0.62, 0.42), tube((0, 9.2, 15.4), (0, 9.6, 14.7), 0.36, 0.14)], 0.15), flat("#d9c9a4")), *eyes(1.15, 7.4, 16.2, 0.5),
+            *[(ell((s * 1.1, 7, 17), (0.34, 0.7, 0.26)), flat("#d13a30")) for s in (-1, 1)]]
+    return parts + shifted(head, *head_at(frame, 2, 8))
+
+
+def corvid(frame, body, wing, size_of_beak, beard):
+    """A raven or a crow: sleek, with a strong beak, a rounded head on a short neck and long folded wings."""
+    parts = [] if frame in AIR else bird_legs(1.3, 4.2, "#1c1c24")
+    parts.append((smooth_union([ell((0, -0.8, 8), (3, 6, 3.4)), ell((0, 3, 8.8), (2.7, 3, 3.2)), tube((0, 3.6, 9.4), (0, 5.8, 11.6), 2.4, 2)], 1.4), body))
+    parts.append((smooth_union([tube((0, -5.4, 8.2), (c, -12.4 + abs(c) * 0.9, 7.2), 1, 0.55) for c in (-1.3, 0, 1.3)], 0.4), wing))
+    parts += bird_wings(frame, 2.95, -1.4, 9, 13, wing, (0.72, 5, 2.4))
+    b = size_of_beak
+    head = [(smooth_union([ell((0, 6.4, 12.6), (2, 2.4, 2)), tube((0, 5.4, 11.6), (0, 6.4, 12.4), 2, 1.9)] + ([tube((0, 6.2, 11), (0, 7.2, 9.6), 1.3, 0.4)] if beard else []), 0.6), wing),
+            (smooth_union([tube((0, 8, 12.8), (0, 8.4 + 2.6 * b, 12.6), 0.95 * b, 0.62 * b), tube((0, 8.4 + 2.6 * b, 12.6), (0, 8.7 + 3.6 * b, 11.7), 0.56 * b, 0.12)], 0.3), flat("#17171e")), *eyes(1.4, 7.6, 13.2, 0.52, "#5a4a3c")]
+    return parts + shifted(head, *head_at(frame, 1.5, 7.4))
 
 
 def garanas(frame):
     """A raven: all black with a blue sheen, a heavy beak and a wedge of a tail."""
-    sheen = lambda p: np.tile(colour("#2a2a35"), (len(p), 1)) * (0.8 + value_noise(p[:, 0] * 1.8 + p[:, 2], p[:, 1] * 1.8)[..., None] * 0.5) + np.array([0, 2, 10]) * np.clip((p[:, 2] - 9) / 3, 0, 1)[..., None]
-    parts = [] if frame in AIR else bird_legs(1.3, 4, "#20202a")
-    parts.append((fur(smooth_union([ell((0, -0.5, 8), (3.7, 7, 4.3)), ell((0, 4.8, 8.6), (2.5, 2.3, 2.9))], 1.3), 0.2, 2.4, 3), sheen))
-    parts.append((tube((0, -6.5, 8), (0, -12, 6.8), 2, 0.6), sheen))
-    parts += bird_wings(frame, 3.5, -1.5, 9.2, 13, sheen, (0.8, 5.6, 2.8))
-    down = (1.5, 7) if frame == 5 else (0, 0)
-    head = [(fur(ell((0, 6.5, 12), (2.6, 3.2, 2.6)), 0.25, 2.2, 5), sheen), (tube((0, 9, 12.2), (0, 13, 11.2), 1.2, 0.34), flat("#15151b")), *eyes(1.9, 8, 12.8, 0.42, "#6e7277")]
-    return parts + shifted(head, *down)
+    sheen = lambda p: np.tile(colour("#2b2b37"), (len(p), 1)) * (0.88 + value_noise(p[:, 0] * 1.8 + p[:, 2], p[:, 1] * 1.8)[..., None] * 0.24) + np.array([2, 6, 20]) * np.clip((p[:, 2] - 8.6) / 2.4, 0, 1)[..., None]
+    return corvid(frame, sheen, sheen, 1.12, True)
 
 
 def njukca(frame):
     """A whooper swan: white and long-necked, its beak yellow with a black tip, and dark feet."""
-    white = lambda p: np.tile(colour("#f5f2e9"), (len(p), 1)) * (0.92 + value_noise(p[:, 0] * 2, p[:, 1] * 2)[..., None] * 0.12)
-    parts = [] if frame in AIR else bird_legs(1.8, 4, "#2b2b3a")
-    parts.append((fur(smooth_union([ell((0, -2, 8), (5, 8.5, 5)), tube((0, -9.5, 9), (0, -12, 10.5), 2, 0.8)], 1.4), 0.2, 2, 3), white))
-    parts += bird_wings(frame, 4.6, -3, 9.6, 12, white, (0.9, 6, 3))
-    parts.append((smooth_union([tube((0, 4.6, 10), (0, 6.5, 15), 2.2, 1.45), tube((0, 6.5, 15), (0, 6, 21), 1.45, 1.25), ell((0, 7, 22.2), (1.9, 2.5, 1.7))], 0.8), white))
-    parts.append((tube((0, 9, 22), (0, 11.3, 21.2), 0.92, 0.6), flat("#f2c14e")))
-    parts.append((tube((0, 11.2, 21.2), (0, 12.7, 20.8), 0.62, 0.28), flat("#1e1e24")))
-    parts += eyes(1.5, 8.2, 22.6, 0.36)
-    return parts
+    white = lambda p: mix(tone("#dedcd8")(p), tone("#fbf9f2")(p), np.clip((p[:, 2] - 4) / 3, 0, 1))
+    parts = [] if frame in AIR else bird_legs(1.7, 4, "#2b2b3a")
+    parts.append((smooth_union([ell((0, -1.8, 7.6), (4.3, 7.4, 4.1)), ell((0, 3, 7.8), (3.6, 3.4, 3.7)), tube((0, -8, 8.6), (0, -11.4, 9.8), 1.8, 0.5)], 1.6), white))
+    parts += bird_wings(frame, 4.1, -2.6, 9, 13, white, (0.85, 5.8, 2.9))
+    head = [(smooth_union([tube((0, 4.4, 9.2), (0, 6.8, 12.6), 2.3, 1.4), tube((0, 6.8, 12.6), (0, 6.2, 17), 1.35, 1.12), tube((0, 6.2, 17), (0, 6.3, 21), 1.1, 1.1), ell((0, 7.1, 22), (1.45, 2.1, 1.4))], 0.9), white),
+            (tube((0, 8.7, 21.9), (0, 10.8, 21.2), 0.92, 0.62), flat("#f2c14e")), (smooth_union([tube((0, 10.7, 21.3), (0, 12.2, 20.8), 0.62, 0.42)], 0.1), flat("#1e1e24")), *eyes(1.05, 8.2, 22.4, 0.46)]
+    return parts + shifted(head, *head_at(frame, 2, 6))
 
 
 def goaskin(frame):
-    """A golden eagle: big and dark brown with a paler head, feathered legs, and a hooked yellow beak with a dark tip."""
-    brown = speckled(["#3f2918", "#553a22", "#6b4a2c", "#7a5433"])
+    """A golden eagle: big and dark brown with a golden nape, feathered legs, a heavy brow, and a hooked beak, yellow at the root and dark
+    at the tip."""
+    brown = speckled(["#4a301d", "#5c3f27", "#6b4a2c", "#7a5735"])
     parts = []
     if frame not in AIR:
         for s in (-1, 1):
-            parts.append((fur(tube((s * 2.2, 0.5, 6), (s * 2.2, 1, 1.6), 1.6, 1), 0.3, 2, 3), brown))
-            parts.append((ell((s * 2.2, 2, 0.8), (1.3, 1.8, 0.8)), flat("#e6b93a")))
-            parts += [(tube((s * 2.2 + c, 3, 0.8), (s * 2.2 + c, 3.9, 0.15), 0.26, 0.1), flat("#1e1a18")) for c in (-0.7, 0, 0.7)]
-    parts.append((fur(ell((0, 0, 11), (5.2, 7, 7)), 0.3, 1.8, 5), brown))
-    parts.append((tube((0, -6, 8), (0, -11, 4.5), 2.4, 1.6), brown))
-    parts += bird_wings(frame, 5, -0.5, 13, 19, speckled(["#2f1f12", "#4f341f", "#6b4a2c"]), (1, 6, 5))
-    down = (1.5, 8) if frame == 5 else (0, 0)
-    head = [(fur(ell((0, 4.5, 18.5), (3.2, 3.4, 3.2)), 0.3, 2, 7), lambda p: np.tile(colour("#c49a62"), (len(p), 1)) * (0.8 + value_noise(p[:, 0] * 2.4, p[:, 2] * 2.4)[..., None] * 0.4)),
-            (tube((0, 7.4, 18.8), (0, 9.6, 18.4), 1.2, 0.8), flat("#e6b93a")),
-            (tube((0, 9.6, 18.4), (0, 10, 16.8), 0.7, 0.26), flat("#2a1e16")),
-            *eyes(2.1, 6.5, 19.7, 0.5, "#6b3b12")]
-    return parts + shifted(head, *down)
+            parts.append((fur(tube((s * 1.9, 0.2, 7), (s * 1.9, 0.6, 2), 2.1, 0.95), 0.25, 2, 3), lambda p: brown(p) * 0.92))
+            toes = [tube((s * 1.9, 0.7, 0.8), (s * 1.9 + c, 3 - abs(c) * 0.3, 0.55), 0.62, 0.44) for c in (-1.1, 0, 1.1)] + [tube((s * 1.9, 0.7, 0.8), (s * 1.9, -1, 0.5), 0.55, 0.36)]
+            parts.append((smooth_union(toes, 0.2), flat("#ecc03e")))
+            parts += [(tube((s * 1.9 + c, 3.2 - abs(c) * 0.3, 0.6), (s * 1.9 + c, 4.1 - abs(c) * 0.3, 0.1), 0.28, 0.08), flat("#1e1a18")) for c in (-1.1, 0, 1.1)]
+    parts.append((smooth_union([ell((0, 1.6, 12.6), (3.9, 3.9, 4.8)), ell((0, -2, 10), (3.6, 5, 4.1)), tube((0, 2.4, 14.6), (0, 4, 17.6), 3, 2.1)], 1.8), brown))
+    parts.append((smooth_union([tube((0, -5.5, 8.6), (c, -11.6 + abs(c) * 0.4, 5), 1.2, 0.85) for c in (-1.8, -0.6, 0.6, 1.8)], 0.4), lambda p: np.where((p[:, 1] < -10)[..., None], colour("#2f1f12"), colour("#6f5537"))))
+    parts += bird_wings(frame, 3.9, -0.8, 12.4, 18, speckled(["#3a2616", "#4f341f", "#664628"]), (0.95, 5.6, 4))
+    gold = lambda p: mix(np.tile(colour("#c8954c"), (len(p), 1)), brown(p), np.clip((p[:, 1] - 5.6) / 1.4, 0, 1) * 0.6) * np.where((((p[:, 2] * 1.3 + np.abs(p[:, 0])) % 1.2) < 0.3)[..., None], 0.84, 1)
+    head = [(smooth_union([ell((0, 4.9, 19.2), (2.1, 2.6, 2)), tube((0, 3, 16.4), (0, 4.4, 18.6), 2.5, 2)], 0.8), gold),
+            (tube((0, 7, 19.2), (0, 8, 19.2), 1, 0.92), flat("#ecc03e")),
+            (smooth_union([tube((0, 8, 19.2), (0, 9.2, 18.8), 0.9, 0.66), tube((0, 9.2, 18.8), (0, 9.7, 17.3), 0.62, 0.14)], 0.25), flat("#33302f")),
+            *eyes(1.35, 6.4, 19.8, 0.58, "#d8922e"),
+            *[(tube((s * 0.9, 7.1, 20.55), (s * 1.75, 5.2, 20.75), 0.34, 0.42), flat("#7a5735")) for s in (-1, 1)]]
+    return parts + shifted(head, *head_at(frame, 1.5, 8))
+
+
+def owl(frame, body, face, wing, foot, tufts=None, disc=None):
+    """An owl: egg-shaped, its big round head running into the body, its eyes forward in a face like a plate."""
+    parts = []
+    if frame not in AIR:
+        for s in (-1, 1):
+            parts.append((smooth_union([ell((s * 1.6, 1.3, 0.9), (1.3, 1.5, 0.9))] + [tube((s * 1.6 + c, 2, 0.6), (s * 1.6 + c, 3.2, 0.45), 0.5, 0.36) for c in (-0.7, 0, 0.7)], 0.25), flat(foot)))
+    parts.append((smooth_union([ell((0, -0.2, 7.6), (4.5, 4.1, 6.4)), ell((0, 0.2, 15), (4.4, 3.9, 3.7))], 1.6), lambda p: np.where((p[:, 2] > 12.4)[..., None], face(p), body(p))))
+    parts.append((smooth_union([tube((0, -3, 4.4), (c, -5.8, 1.9), 1.2, 0.8) for c in (-1, 1)], 0.4), wing))
+    parts += bird_wings(frame, 4.3, -0.6, 8.4, 11.5, wing, (0.85, 3.5, 4.4))
+    for s in (-1, 1):
+        if disc:
+            parts.append((ell((s * 1.75, 3.05, 15.1), (2, 1.05, 2.2)), lambda p, c=np.array((s * 1.75, 15.1)): np.where((np.hypot(p[:, 0] - c[0], p[:, 2] - c[1]) > 1.7)[..., None], colour(disc[1]), colour(disc[0]))))
+        at = np.array((s * 1.72, 4 if disc else 3.5, 15.4))
+        parts.append((ell(at, (1.12, 0.55, 1.12)), lambda p, c=at: np.where((np.hypot(p[:, 0] - c[0], p[:, 2] - c[2]) < 0.62)[..., None], colour("#17141a"), np.where((np.hypot(p[:, 0] - c[0], p[:, 2] - c[2]) > 1)[..., None], colour("#2a221c"), colour("#f4c23a")))))
+        parts.append((ell(at + np.array((0.3, 0.5, 0.36)), (0.24, 0.2, 0.24)), flat("#fffaf0")))
+        if tufts:
+            parts.append(ear(s, (2.6, 0.4, 17.4), 3.2, 1.1, tufts, tufts, tufts, lean=0.3, thick=0.4))
+    parts.append((smooth_union([tube((0, 4, 14.7), (0, 4.7, 13.9), 0.55, 0.42), tube((0, 4.7, 13.9), (0, 4.6, 13), 0.4, 0.12)], 0.15), flat("#2f2f3a" if not tufts else "#caa04a")))
+    return parts
 
 
 def jievjaskuolfi(frame):
-    """A snowy owl: egg-shaped, the head running into the body, white with fine dark bars, no ear tufts and narrow yellow eyes."""
+    """A snowy owl: egg-shaped, the head running into the body, white with fine dark bars, no ear tufts and yellow eyes."""
     def barred(p):
-        bar = (np.abs(((p[:, 2] + 40) % 2.2) - 1.1) < 0.3) & (np.sin(p[:, 0] * 2.1 + p[:, 2] + np.floor(p[:, 2] / 2.2) * 1.7) > -0.1)
-        return np.where(bar[..., None], colour("#5e5e68"), colour("#f7f4ea"))
-    parts = []
-    if frame not in AIR:
-        parts += [(fur(ell((s * 1.7, 1.6, 0.9), (1.6, 2, 0.9)), 0.3, 2.4, 3), flat("#f7f4ea")) for s in (-1, 1)]
-    parts.append((fur(smooth_union([ell((0, 0, 8), (5.4, 4.8, 7.4)), ell((0, 0, 15.3), (4.8, 4.4, 3.8))], 1.8), 0.22, 2.2, 5), lambda p: np.where((p[:, 2] > 13)[..., None], colour("#fbf8ee"), barred(p))))
-    parts.append((tube((0, -3.5, 4), (0, -6, 1.8), 1.8, 1.1), barred))
-    parts += bird_wings(frame, 5, -0.3, 9, 11, barred, (1, 3.8, 5))
-    for s in (-1, 1):
-        parts.append((ell((s * 2, 3.95, 16), (1.5, 0.55, 0.78)), flat("#f2c14e")))
-        parts.append((ell((s * 2, 4.42, 16), (0.7, 0.22, 0.65)), flat("#17141a")))
-    parts.append((tube((0, 4.2, 15), (0, 4.95, 13.9), 0.55, 0.18), flat("#2f2f3a")))
-    return parts
+        bar = (np.abs(((p[:, 2] + 40) % 2) - 1) < 0.24) & (np.sin(p[:, 0] * 2.1 + p[:, 2] + np.floor(p[:, 2] / 2) * 1.7) > 0.1)
+        return np.where(bar[..., None], colour("#77767f"), colour("#faf7ee"))
+    return owl(frame, barred, tone("#fdfaf2"), barred, "#f3efe4")
+
+
+def skuolfi(frame):
+    """An owl, brown and streaked, with a pale face, tufts like ears and yellow eyes."""
+    back = speckled(["#6b5338", "#7d6244", "#8f7250"])
+    def front(p):
+        streak = np.abs(((p[:, 0] + np.floor(p[:, 2] / 1.6) * 0.7 + 40) % 1.4) - 0.7) < 0.2
+        return np.where((p[:, 1] < 1.2)[..., None], back(p), np.where(streak[..., None], colour("#7d6244"), colour("#ddc9a2")))
+    return owl(frame, front, back, back, "#c9a56a", tufts="#5c462e", disc=("#e6d6b4", "#6b5338"))
+
+
+def loddi(frame):
+    """A small bird, blue above and rusty red on the breast: any little bird, not one kind."""
+    blue = lambda p: np.tile(colour("#5389bb"), (len(p), 1)) * (0.94 + value_noise(p[:, 0] * 2 + p[:, 2], p[:, 1] * 2)[..., None] * 0.12)
+    dark = lambda p: np.tile(colour("#3a658c"), (len(p), 1))
+    parts = [] if frame in AIR else bird_legs(1, 3.4, "#7a5a3c")
+    def coat(p):
+        out = mix(blue(p), tone("#f4e8d6")(p), np.clip((4.4 - p[:, 2]) / 0.5, 0, 1))
+        return np.where(((p[:, 1] > 1.2 + np.abs(p[:, 0]) * 0.35) & (p[:, 2] > 4.2))[..., None], colour("#e0683a"), out)
+    parts.append((smooth_union([ell((0, -0.4, 6), (2.6, 3.9, 2.8)), ell((0, 1.6, 6.4), (2.4, 2.3, 2.6))], 1), coat))
+    parts.append((smooth_union([tube((0, -3.4, 6.4), (c, -8, 7.4), 0.7, 0.45) for c in (-0.6, 0.6)], 0.3), dark))
+    parts += bird_wings(frame, 2.4, -0.5, 6.6, 6.4, dark, (0.6, 2.7, 1.7))
+    head = [(ell((0, 2.9, 9.4), (2.15, 2.2, 2.1)), lambda p: np.where(((p[:, 2] < 9 + (p[:, 1] - 3) * 0.1) & (p[:, 1] > 1.6))[..., None], colour("#e0683a"), blue(p))),
+            (tube((0, 4.8, 9.3), (0, 6.5, 8.9), 0.56, 0.12), flat("#4a3a2c")), *eyes(1.42, 4.05, 9.85, 0.6)]
+    return parts + shifted(head, *head_at(frame, 1.4, 3.6))
+
+
+def vuonccis(frame):
+    """A hen, white with a cream back, a red comb and wattles, and her tail held up."""
+    white = lambda p: mix(tone("#e6dfcf")(p), tone("#fbf8ee")(p), np.clip((p[:, 2] - 4.5) / 2.5, 0, 1))
+    parts = [] if frame in AIR else bird_legs(1.3, 3.8, "#e0a03a")
+    parts.append((smooth_union([ell((0, -0.4, 6.8), (3.3, 4.5, 3.3)), ell((0, 2.4, 7.4), (2.8, 2.6, 3)), tube((0, 2.8, 8.4), (0, 4, 10.8), 2.2, 1.6)], 1.2), white))
+    parts.append((smooth_union([tube((0, -3.4, 8), (c, -7.4 + abs(c) * 0.5, 12.2 - abs(c) * 0.5), 1.5, 0.7) for c in (-1.2, 0, 1.2)], 0.5), feathered(tone("#eee7d6"))))
+    parts += bird_wings(frame, 3.1, -0.4, 7.4, 8, tone("#e9e1ce"), (0.7, 3, 2.1))
+    head = [(smooth_union([ell((0, 4.4, 12.2), (1.6, 1.8, 1.65)), tube((0, 3.6, 10), (0, 4.2, 12), 1.75, 1.5)], 0.6), white),
+            *[(ell((0, y, z), (0.36, 0.72, 0.95)), flat("#dc3a2e")) for y, z in ((3.2, 14.1), (4.3, 14.4), (5.3, 13.9))],
+            *[(ell((s * 0.5, 5.9, 10.5), (0.36, 0.42, 0.85)), flat("#dc3a2e")) for s in (-1, 1)],
+            (tube((0, 5.8, 12), (0, 7.5, 11.5), 0.62, 0.14), flat("#eeb444")), *eyes(1.15, 5.2, 12.6, 0.5)]
+    return parts + shifted(head, *head_at(frame, 1.8, 5.2))
 
 
 def beahceloddi(frame):
@@ -640,12 +892,12 @@ def beahceloddi(frame):
     parts.append((fur(ell((0, 0, 9), (5, 6.5, 5.2)), 0.25, 2, 3), body))
     parts += bird_wings(frame, 4.5, -1.5, 10, 14, speckled(["#553a22", "#7a5433", "#94693f"]), (1, 4, 3.2))
     parts += [(ell((s * 5, 2, 11.4), (0.62, 0.9, 0.9)), flat("#f4f1e8")) for s in (-1, 1)]
-    down = (3, 11) if frame == 5 else (0, 0)
+    down = head_at(frame, 3, 11)
     head = [(smooth_union([tube((0, 3, 12), (0, 4.5, 19), 2.4, 1.7), ell((0, 5, 20.5), (2.1, 2.7, 2))], 0.8), lambda p: np.tile(colour("#33333f"), (len(p), 1)) * (0.85 + value_noise(p[:, 0] * 2.5, p[:, 2] * 2.5)[..., None] * 0.35)),
-            *[(ell((s * 1.6, 5.2, 22), (0.8, 1.1, 0.5)), flat("#d13a30")) for s in (-1, 1)],
-            (tube((0, 7, 20.8), (0, 9, 21.6), 1, 0.5), flat("#e6dfc8")),
+            *[(ell((s * 1.4, 5.9, 22), (0.6, 1.1, 0.5)), flat("#dc3a2e")) for s in (-1, 1)],
+            (smooth_union([tube((0, 7.2, 20.8), (0, 8.8, 21), 0.9, 0.66), tube((0, 8.8, 21), (0, 9.7, 20.2), 0.6, 0.16)], 0.3), flat("#ece5cf")),
             (fur(tube((0, 5.6, 19), (0, 6, 16.5), 1.1, 0.4), 0.5, 2.4, 5), flat("#20202a")),
-            *eyes(1.6, 6.4, 20.6, 0.42)]
+            *eyes(1.5, 6.6, 20.9, 0.5)]
     return parts + shifted(head, *down)
 
 
@@ -697,48 +949,57 @@ def tone(text):
 def canine(frame, b):
     """A dog-like body, with what differs between breeds in b: leg is how high the body stands; wide and deep are the body's size; ears are
     prick, flop, round or tuft; tail is curl, plume, otter, bob or brush; coat and face colour a point; shag is how rough the fur is."""
-    stride = stride_of(frame, 1.6)
     leg, wide, deep = b.get("leg", 5.8), b.get("wide", 1), b.get("deep", 1)
     z = leg - 5.8  # everything above the legs moves up or down with them
-    parts = walkers((1.7 * wide, 4), leg, leg * 0.5, 1.05 * wide, 0.72 * wide, (0.85 * wide, 1.25, 0.6), stride, b["leg_top"], b["leg_low"], b.get("foot"))
-    shag = b.get("shag", 0.4)
-    body = fur(smooth_union([ell((0, -0.5, 6.8 + z), (2.8 * wide, 6.2, 2.9 * deep)), ell((0, 4, 7.2 + z), (2.5 * wide, 2.6, 2.9 * deep)), tube((0, 5, 8 + z), (0, 7.2, 9.8 + z), 2.2 * wide, 1.9 * wide)], 1.4), shag, 1.4, 3)
-    parts.append((body, lambda p: b["coat"](p - np.array([0, 0, z])) * (0.86 + strands(p)[..., None] * 0.3)))
+    down = np.array([0, 0, z])
+    coat = lambda p: b["coat"](p - down) * (0.92 + strands(p)[..., None] * 0.16)
+    def leg_paint(p):
+        low = mix(tone(b["leg_low"])(p), tone(b["leg_top"])(p), np.clip((p[:, 2] - leg * 0.42) / 0.9, 0, 1))
+        return mix(low, coat(p), np.clip((p[:, 2] - leg * 0.78) / 0.7, 0, 1))
+    sole = b.get("foot") or b["leg_low"]
+    parts = limbs((1.55 * wide, 4.1), (1.6 * wide, 4.0), leg + 0.5, 1.6 * wide, 0.56 * wide, leg_paint, (0.76 * wide, 1.02, 0.52), sole)
+    shag = b.get("shag", 0.4) * 0.75
+    body = fur(smooth_union([ell((0, 3.5, 7.4 + z), (2.4 * wide, 2.9, 2.95 * deep)), ell((0, -0.6, 7.4 + z), (2.15 * wide, 4.9, 2.3 * deep)), ell((0, -4, 7.3 + z), (2.3 * wide, 2.5, 2.5 * deep)),
+                             tube((0, 4.8, 8.4 + z), (0, 7, 10.2 + z), 2.15 * wide, 1.8 * wide)], 1.3), shag, 1.4, 3)
+    parts.append((body, coat))
     swing = tail_swing(frame, 3.2)
-    tail_paint = lambda p: b.get("tail_coat", b["coat"])(p - np.array([0, 0, z])) * (0.86 + strands(p)[..., None] * 0.3)
+    tail_paint = lambda p: b.get("tail_coat", b["coat"])(p - down) * (0.9 + strands(p)[..., None] * 0.2)
     kind = b["tail"]
     at = lambda x, y, h: (x, y, h + z)
     if kind == "curl":  # up and over the back
-        tail = fur(smooth_union([tube(at(0, -6, 8), at(swing * 0.3, -8.2, 10.8), 1, 1.35), tube(at(swing * 0.3, -8.2, 10.8), at(swing * 0.6, -6.8, 13), 1.35, 1.2), tube(at(swing * 0.6, -6.8, 13), at(swing, -4.2, 11.2), 1.2, 0.5)], 0.6), shag + 0.15, 1.8, 5)
-    elif kind == "plume":  # low and bushy, with a slight curve
-        tail = fur(smooth_union([tube(at(0, -6, 7.6), at(swing * 0.5, -8.8, 5.6), 0.9, 1.5), tube(at(swing * 0.5, -8.8, 5.6), at(swing, -10.8, 4.6), 1.5, 0.6)], 0.6), shag + 0.2, 1.7, 5)
+        tail = fur(smooth_union([tube(at(0, -5.7, 8.6), at(swing * 0.3, -8, 11), 0.8, 1.35), tube(at(swing * 0.3, -8, 11), at(swing * 0.6, -6.6, 13.1), 1.35, 1.3), tube(at(swing * 0.6, -6.6, 13.1), at(swing, -3.8, 11.6), 1.3, 0.35)], 0.6), shag + 0.15, 1.8, 5)
+    elif kind == "plume":  # low and bushy, ending in a point
+        tail = fur(smooth_union([tube(at(0, -5.8, 7.9), at(swing * 0.4, -8.6, 6.2), 0.75, 1.4), tube(at(swing * 0.4, -8.6, 6.2), at(swing, -12.2, 4.9), 1.45, 0.25)], 0.6), shag + 0.2, 1.7, 5)
     elif kind == "otter":  # thick at the root, carried level, with little hair
-        tail = tube(at(0, -6, 7.8), at(swing, -11.4, 8), 0.95, 0.42)
+        tail = tube(at(0, -5.8, 8.3), at(swing, -12, 8.8), 0.92, 0.34)
     elif kind == "bob":  # short, with a black end
-        tail = tube(at(0, -6, 8), at(swing * 0.4, -8.2, 7.6), 0.72, 0.62)
+        tail = tube(at(0, -5.8, 8.3), at(swing * 0.4, -8.2, 7.9), 0.72, 0.62)
     else:  # brush, short and bushy
-        tail = fur(tube(at(0, -6, 7.4), at(swing * 0.6, -9, 6.2), 1.2, 1.25), shag + 0.2, 1.7, 5)
+        tail = fur(smooth_union([tube(at(0, -5.6, 7.6), at(swing * 0.4, -8, 6.8), 0.95, 1.5), tube(at(swing * 0.4, -8, 6.8), at(swing * 0.7, -10.4, 6), 1.5, 0.35)], 0.6), shag + 0.2, 1.7, 5)
     parts.append((tail, tail_paint))
-    muzzle = b.get("muzzle", 1)
-    head = smooth_union([ell((0, 7.6, 10.2 + z), (2.6 * wide, 2.8, 2.4)), tube((0, 9.4, 9.6 + z), (0, 9.4 + 2.8 * b.get("long", 1), 9.1 + z), 1.45 * muzzle, 1.05 * muzzle)], 0.8)
-    parts.append((head, lambda p: b["face"](p - np.array([0, 0, z])) * (0.9 + strands(p)[..., None] * 0.2)))
-    if b.get("ruff"):  # a long ruff of hair framing a lynx's face
-        parts += [(fur(ell((s * 2.7, 7.4, 9.1 + z), (1.1, 1.3, 1.5)), 0.6, 2, 7), tone(b["ruff"])) for s in (-1, 1)]
-    end = 9.4 + 2.8 * b.get("long", 1)
-    parts.append((ell((0, end + 0.8, 9.4 + z), (0.75 * muzzle, 0.5, 0.62 * muzzle)), flat(b.get("nose", "#17141a"))))
-    parts += eyes(1.55 * wide, 9.2, 10.85 + z, 0.56, b.get("iris", "#3b2412"))
-    ear_tone = b.get("ear", "#3b2c20")
+    head_from = len(parts)
+    muzzle, long = b.get("muzzle", 1), b.get("long", 1)
+    end = 9.4 + 2.6 * long
+    cheeks = [tube((s * 1.4 * wide, 7.4, 9.6 + z), (s * 2.75 * wide, 6.1, 9.1 + z), 1.15, 0.3) for s in (-1, 1)] if shag > 0.2 else []
+    head = smooth_union([ell((0, 7.6, 10.5 + z), (2.3 * wide, 2.35, 2.1)), tube((0, 9, 9.75 + z), (0, end, 9.35 + z), 1.28 * muzzle, 0.82 * muzzle)] + cheeks, 0.6)
+    parts.append((head, lambda p: b["face"](p - down) * (0.94 + strands(p)[..., None] * 0.12)))
+    if b.get("ruff"):  # a long ruff of hair framing a lynx's face, ending in points
+        parts += [(fur(smooth_union([tube((s * 1.9, 7.5, 10 + z), (s * 3.3, 6.8, 7.7 + z), 1.2, 0.25), tube((s * 1.8, 7.5, 9.6 + z), (s * 2.3, 7.3, 7.1 + z), 1, 0.2)], 0.5), 0.3, 2, 7),
+                   lambda p: np.where(((p[:, 2] > 8.3 + z) & (p[:, 2] < 8.9 + z))[..., None], colour("#4a3a2c"), colour(b["ruff"]))) for s in (-1, 1)]
+    parts.append((ell((0, end + 0.62 * muzzle, 9.72 + z), (0.62 * muzzle, 0.46, 0.5 * muzzle)), flat(b.get("nose", "#17141a"))))
+    parts += eyes(1.12 * wide, 9.15, 10.75 + z, 0.6, b.get("iris", "#1d1210"))
+    tint_of, inner = b.get("ear", "#3b2c20"), b.get("ear_in", "#d9b9a0")
     for s in (-1, 1):
         if b["ears"] == "prick":
-            parts.append((tube((s * 1.7, 6.7, 11.6 + z), (s * 2.1, 6.5, 14.8 + z), 1.15, 0.14), tone(ear_tone)))
-        elif b["ears"] == "flop":
-            parts.append((tube((s * 2, 7, 12 + z), (s * 2.9, 6.9, 9.3 + z), 1.05, 0.8), tone(ear_tone)))
+            parts.append(ear(s, (1.45 * wide, 7, 11.7 + z), 3.2, 1.35, tint_of, tint_of, inner))
+        elif b["ears"] == "flop":  # folded down beside the cheek
+            parts.append((smooth_union([ell((s * 2.05 * wide, 7.1, 11.7 + z), (0.7, 1.15, 0.8)), ell((s * 2.55 * wide, 7.4, 10.1 + z), (0.5, 1.25, 1.8))], 0.5), shaded_fur(tint_of, 0.16)))
         elif b["ears"] == "round":
-            parts.append((ell((s * 2.2 * wide, 6.4, 12.1 + z), (0.95, 0.5, 0.95)), tone(ear_tone)))
+            parts.append(ear(s, (1.75 * wide, 6.8, 11.6 + z), 1.5, 1.15, tint_of, tint_of, b.get("ear_in", "#8a7560"), round_top=True))
         else:  # tuft: pointed, with a black tuft standing on the tip
-            parts.append((tube((s * 1.7, 6.7, 11.6 + z), (s * 2, 6.5, 14.3 + z), 1.1, 0.2), tone(ear_tone)))
-            parts.append((tube((s * 2, 6.5, 14.2 + z), (s * 2.1, 6.5, 16.2 + z), 0.22, 0.07), flat("#141216")))
-    return parts
+            parts.append(ear(s, (1.5, 7, 11.7 + z), 3, 1.4, tint_of, tint_of, "#efe4d2"))
+            parts.append((tube((s * 2.05, 6.8, 14.2 + z), (s * 2.4, 6.6, 16.6 + z), 0.26, 0.07), flat("#141216")))
+    return parts[:head_from] + grow(parts[head_from:], (0, 6.4, 9.6 + z), 1.12)
 
 
 def blend(base, other, amount_of):
@@ -749,6 +1010,8 @@ belly = lambda p: (6 - p[:, 2] + (p[:, 1] - 3) * 0.4)
 saddle = lambda p: (p[:, 2] - 8.4) / 1.2
 muzzle_of = lambda p: (p[:, 1] - 9.4) / 0.8
 brows = lambda p: (0.5 - np.hypot((np.abs(p[:, 0]) - 1.3) / 1.1, (p[:, 2] - 11.6) / 0.7)) * 3
+PLAIN_DOG = dict(ears="flop", tail="otter", shag=0.22, leg_top="#a87c4e", leg_low="#c9a676", ear="#6e4e30", coat=lambda p: mix(blend("#b88a5a", "#e6cda6", belly)(p), tone("#94693f")(p), np.clip(saddle(p), 0, 1) * 0.6),
+                 tail_coat=tone("#94693f"), face=blend("#b88a5a", "#e6cda6", lambda p: (p[:, 1] - 9.2) / 0.7))
 # After the breeds' descriptions: see CREDITS.md. Each has its own size in BREEDS.
 DOGS = {
     # Thick and long-haired, here in black with tan marks and pale glasses round the eyes, as many are; any colour is allowed.
@@ -791,7 +1054,7 @@ WILD = {
                           coat=lambda p: mix(tone("#33241b")(p), tone("#b89a6c")(p), np.clip(1 - np.abs(p[:, 2] - 8.1 - p[:, 1] * 0.02) / 0.8, 0, 1) * (p[:, 1] < 3.5)),
                           face=lambda p: mix(tone("#33241b")(p), tone("#8f8474")(p), np.clip((1 - np.abs(p[:, 2] - 11)) * 0.8 * (p[:, 1] > 7.6), 0, 1)))),
     # Long-legged and sturdy, reddish brown with black spots, white beneath, with black ear tufts, a ruff round the face and a short tail with a black end.
-    "albbas": (1.22, dict(ears="tuft", tail="bob", leg=6.8, long=0.55, shag=0.3, iris="#b88a2a", muzzle=1.05, nose="#a0605a", leg_top="#b5895a", leg_low="#c8a070", ear="#8c6a44", ruff="#d8d2c4", foot="#c8a070",
+    "albbas": (1.22, dict(ears="tuft", tail="bob", leg=6.8, long=0.32, shag=0.3, iris="#c99a32", muzzle=1.12, nose="#a0605a", leg_top="#b5895a", leg_low="#c8a070", ear="#8c6a44", ruff="#d8d2c4", foot="#c8a070",
                           coat=lambda p: np.where((value_noise(p[:, 0] * 0.9 + p[:, 2] * 0.8, p[:, 1] * 0.9) > 0.68)[..., None], colour("#2a2018"), blend("#b5895a", "#f2ece0", lambda q: (6.6 - q[:, 2]) * 1.3)(p)),
                           tail_coat=lambda p: np.where((p[:, 1] < -7.3)[..., None], colour("#141216"), colour("#b5895a")),
                           face=blend("#b5895a", "#f2ece0", lambda p: (p[:, 1] - 9.2) * 1.2))),
@@ -822,18 +1085,12 @@ def palm(at, radii, tilt, side):
 def ealga(frame):
     """A moose bull: a dark brown body high on long legs that are pale below the knee, a hump over the shoulders, a long heavy head
     with an overhanging muzzle, a bell of skin under the throat, long ears, and broad palmed antlers."""
-    stride = stride_of(frame, 2.3)
     parts = []
-    for i, (x, y, swing) in enumerate(((3, 6.2, stride), (-3, 6.2, -stride), (3, -6, -stride), (-3, -6, stride))):
-        foot = y + swing
-        rise = foot_lift(i, 2.4)
-        knee = (x, y + swing * 0.45 + rise * 0.7, 8 + rise * 0.5)
-        def leg_paint(p):
-            return mix(np.tile(colour("#b9ad98"), (len(p), 1)), np.tile(colour("#33251a"), (len(p), 1)), np.clip((p[:, 2] - 8.5) / 2.5, 0, 1))
-        parts.append((smooth_union([tube((x, y, 15), knee, 1.5, 0.8), tube(knee, (x, foot, 1.6 + rise), 0.76, 0.6)], 0.7), leg_paint))
-        parts.append((ell((x, foot + 0.3, 0.75 + rise), (0.95, 1.35, 0.75)), flat("#1c1511")))
+    def leg_paint(p):
+        return mix(np.tile(colour("#c4b9a5"), (len(p), 1)), np.tile(colour("#3a2a1d"), (len(p), 1)), np.clip((p[:, 2] - 8.8) / 2, 0, 1)) * (0.94 + strands(p)[..., None] * 0.12)
+    parts += limbs((2.5, 6), (2.6, 5.9), 15.6, 2.7, 0.72, leg_paint, (0.98, 1.4, 0.8), "#1c1511", hoof=True, bend=0.6)
     body = fur(smooth_union([ell((0, -1.4, 16.4), (4.3, 8.4, 4.4)), ell((0, 4.8, 18.2), (4.1, 4.2, 5.4)), ell((0, -7.2, 16.4), (3.8, 3.3, 4.1)),
-                             tube((0, 6.6, 19), (0, 10.4, 19.6), 3.2, 2.5)], 2), 0.7, 1, 3)
+                             tube((0, 6.6, 19), (0, 10.4, 19.6), 3.2, 2.5)], 2), 0.45, 1, 3)
     def coat(p):
         out = np.tile(colour("#3f2d1f"), (len(p), 1))
         out = mix(out, np.tile(colour("#5a4430"), (len(p), 1)), np.clip((p[:, 2] - 19) / 4, 0, 1) * 0.7)  # greyer brown over the hump and back
@@ -849,9 +1106,10 @@ def ealga(frame):
         return out * (0.88 + strands(p)[..., None] * 0.24)
     parts.append((smooth_union([ell((0, 12.4, 19.8), (2.3, 2.7, 2.4)), tube((0, 13.6, 19.3), (0, 17.6, 17.4), 2, 1.8), ell((0, 18.2, 17.1), (2, 2.1, 2.1))], 1), head_paint))
     parts += [(ell((s * 0.9, 19.9, 17.2), (0.5, 0.35, 0.65)), flat("#1a1310")) for s in (-1, 1)]  # nostrils
-    parts += eyes(2.05, 13.6, 20.7, 0.55)
+    parts += eyes(1.72, 13.8, 20.5, 0.66)
     for s in (-1, 1):
-        parts.append((tube((s * 1.8, 11.6, 21.6), (s * 4.2, 10.9, 22.6), 0.95, 0.45), shaded_fur("#3a2a1d")))
+        parts.append((smooth_union([tube((s * 1.6, 11.4, 21.3), (s * 3, 10.9, 22), 0.6, 0.9), tube((s * 3, 10.9, 22), (s * 4.7, 10.4, 22.3), 0.9, 0.15)], 0.3),
+                      lambda p: np.where(((p[:, 1] > 11.2) & (np.abs(p[:, 0]) > 2.3))[..., None], colour("#8a7458"), colour("#3a2a1d"))))
     bone = lambda p: np.tile(colour("#c7ae84"), (len(p), 1)) * (0.82 + value_noise(p[:, 0] * 1.6, p[:, 1] * 1.6 + p[:, 2])[..., None] * 0.3)
     def antlers(p):
         bits = []
@@ -871,11 +1129,12 @@ def mustelid(frame, m):
     otter's, from what's in m."""
     L, r, leg = m["long"], m["thick"], m["leg"]
     z = leg + r  # the body's middle
-    parts = walkers((r * 0.7, L * 0.72), z - r * 0.3, leg * 0.55, r * 0.42, r * 0.3, (r * 0.36, r * 0.55, r * 0.26), stride_of(frame, L * 0.22), m["legs"], m["feet"])
+    legs_paint = lambda p: mix(tone(m["feet"])(p), mix(tone(m["legs"])(p), hair(p, m["coat"]), np.clip((p[:, 2] - z * 0.72) / (r * 0.3), 0, 1)), np.clip((p[:, 2] - leg * 0.35) / (r * 0.2), 0, 1))
+    parts = limbs((r * 0.62, L * 0.7), (r * 0.68, L * 0.72), z - r * 0.15, r * 0.74, r * 0.27, legs_paint, (r * 0.36, r * 0.5, r * 0.22), m["feet"], bend=1.2)
     body = fur(smooth_union([ell((0, -0.3, z), (r, L, r * 0.92)), ell((0, -L * 0.62, z + r * 0.12), (r * 1.06, r * 1.3, r)),
-                             tube((0, L * 0.55, z + r * 0.1), (0, L + r * 0.75, z + r * 0.55), r * 0.86, r * 0.72)], r * 0.6), m["shag"], 1.6, 3)
+                             tube((0, L * 0.55, z + r * 0.1), (0, L + r * 0.75, z + r * 0.55), r * 0.86, r * 0.72)], r * 0.6), m["shag"] * 0.6, 1.6, 3)
     def coat(p):
-        out = np.tile(colour(m["coat"]), (len(p), 1))
+        out = hair(p, m["coat"])
         out = mix(out, np.tile(colour(m["back"]), (len(p), 1)), np.clip((p[:, 2] - z - r * 0.4) / (r * 0.5), 0, 1) * 0.6)
         if m.get("under"):  # a sharp line between the back and a pale belly
             out = np.where((p[:, 2] < z - r * 0.3 + np.clip(p[:, 1] - L * 0.4, 0, 9) * 0.5)[..., None], colour(m["under"]), out)
@@ -895,11 +1154,9 @@ def mustelid(frame, m):
     parts.append((head, head_paint))
     tip = hy + r * 0.4 + m["snout"]
     parts.append((ell((0, tip + r * 0.28, hz - r * 0.25), (r * 0.3 * m.get("broad", 1), r * 0.2, r * 0.24)), flat("#141012")))
-    parts += eyes(r * 0.58, hy + r * 0.62, hz + r * 0.3, r * 0.24, "#141012")
-    for s in (-1, 1):
-        parts.append((ell((s * r * 0.72, hy - r * 0.35, hz + r * 0.72 * m.get("flat", 1)), (r * 0.36, r * 0.18, r * 0.32)), flat(m["ear"])))
-        if m.get("ear_rim"):
-            parts.append((ell((s * r * 0.74, hy - r * 0.3, hz + r * 0.95 * m.get("flat", 1)), (r * 0.3, r * 0.14, r * 0.1)), flat(m["ear_rim"])))
+    parts += eyes(r * 0.5, hy + r * 0.62, hz + r * 0.32, r * 0.3)
+    small = 0.62 if m.get("flat") else 1
+    parts += [ear(s, (r * 0.62, hy - r * 0.25, hz + r * 0.5 * m.get("flat", 1)), r * 0.72 * small, r * 0.5 * small, m.get("ear_rim") or m["ear"], m["ear"], m.get("ear_rim") or m["ear"], round_top=True, thick=r * 0.12, tip=r * 0.5) for s in (-1, 1)]
     swing = tail_swing(frame, m["tail_long"] * 0.4)
     root, end = (0, -L - r * 0.2, z + r * 0.1), (swing, -L - r * 0.2 - m["tail_long"], z + m["tail_rise"])
     mid = ((root[0] + end[0]) / 2, (root[1] + end[1]) / 2, (root[2] + end[2]) / 2 + m["tail_long"] * 0.08)
@@ -938,7 +1195,7 @@ MUSTELIDS = {
 def madjit(frame):
     """A beaver: a round heavy brown body on short legs, a blunt head with small ears and orange front teeth, big dark hind feet,
     and a flat scaly paddle of a tail."""
-    parts = walkers((2.2, 2.7), 2.6, 1.2, 0.85, 0.62, (0.85, 1.25, 0.42), stride_of(frame, 0.9), "#4f3420", "#2f2a26")
+    parts = walkers((2.2, 2.7), 2.6, 1.2, 0.85, 0.62, (0.85, 1.25, 0.42), "#4f3420", "#2f2a26")
     body = fur(smooth_union([ell((0, -0.8, 4.6), (3.4, 5.2, 3.7)), ell((0, 3.1, 4.4), (2.6, 2.5, 2.7))], 1.5), 0.32, 1.6, 3)
     def coat(p):
         out = np.tile(colour("#6e4729"), (len(p), 1))
@@ -950,10 +1207,11 @@ def madjit(frame):
                   lambda p: mix(np.tile(colour("#6e4729"), (len(p), 1)), np.tile(colour("#87603d"), (len(p), 1)), np.clip((p[:, 1] - 6.4) / 1, 0, 1)) * (0.9 + strands(p)[..., None] * 0.2)))
     parts.append((ell((0, 8.45, 5.15), (0.62, 0.36, 0.42)), flat("#1c1614")))
     parts.append((rounded((-0.5, 8.05, 3.55), (0.5, 8.35, 4.35), 0.12), flat("#e0832a")))  # the orange front teeth
-    parts += eyes(1.35, 6.5, 6.05, 0.4, "#141012")
-    parts += [(ell((s * 1.75, 5, 6.9), (0.5, 0.32, 0.48)), flat("#4f3420")) for s in (-1, 1)]
+    parts += eyes(1.3, 6.6, 6.1, 0.5)
+    parts += [ear(s, (1.5, 5.1, 6.6), 0.95, 0.7, "#4f3420", "#5c3d26", "#2f2016", round_top=True, thick=0.2, tip=5) for s in (-1, 1)]
     for s in (-1, 1):  # the big webbed hind feet
-        parts.append((ell((s * 2.4, -1.4, 0.35), (1.15, 1.9, 0.36)), flat("#2b2622")))
+        swing, rise = step_of(2 if s > 0 else 3)
+        parts.append((ell((s * 2.4, -1.4 + swing, 0.35 + rise), (1.15, 1.9, 0.36)), flat("#2b2622")))
     swing = tail_swing(frame, 1.3)
     def scales(p):
         cross = (np.abs(((p[:, 0] + p[:, 1]) * 1.6 + 40) % 1 - 0.5) < 0.1) | (np.abs(((p[:, 0] - p[:, 1]) * 1.6 + 40) % 1 - 0.5) < 0.1)
@@ -964,15 +1222,14 @@ def madjit(frame):
 
 def rodent(frame, k):
     """A vole or a lemming, after the mouse: round, with a blunt face, small ears in the fur and a short tail."""
-    stride = stride_of(frame, 0.8)
-    parts = walkers((1.15, 1.9), 1.4, 0.7, 0.52, 0.36, (0.52, 0.66, 0.3), stride, k["legs"], k["feet"])
+    parts = walkers((1.15, 1.9), 1.4, 0.7, 0.52, 0.36, (0.52, 0.66, 0.3), k["legs"], k["feet"])
     body = fur(smooth_union([ell((0, -0.3, 3 * k["size"]), (2.6 * k["size"], 3.8 * k["size"], 2.7 * k["size"])),
                              ell((0, 3.2, 3.2 * k["size"]), (2 * k["size"], 2.1, 2 * k["size"])),
                              ell((0, 4.9, 2.85 * k["size"]), (1.05, 0.95, 0.9))], 1.1), 0.32, 2.2, 3)
     parts.append((body, k["coat"]))
     parts.append((ell((0, 5.75, 2.95 * k["size"]), (0.42, 0.28, 0.32)), flat(k["nose"])))
-    parts += eyes(1.25, 4.15, 3.9 * k["size"], 0.42, "#141012")
-    parts += [(ell((s * 1.6, 2.6, 4.9 * k["size"]), (0.8, 0.35, 0.65)), flat(k["ear"])) for s in (-1, 1)]
+    parts += eyes(1.15, 4.35, 3.85 * k["size"], 0.52)
+    parts += [ear(s, (1.3, 2.9, 4.5 * k["size"]), 1.15, 0.95, k["ear"], k["ear"], k.get("ear_in", "#c79a8c"), round_top=True, thick=0.2, tip=5) for s in (-1, 1)]
     swing = tail_swing(frame, 1.2)
     parts.append((tube((0, -3.6, 2.3), (swing, -3.6 - k["tail"], 1.5), 0.4, 0.28), flat(k["tail_tone"])))
     return parts
@@ -1008,19 +1265,12 @@ RODENTS = {
 
 def garja(frame):
     """A hooded crow: ash grey on the body, with black head, throat, wings and tail, a black beak, and smaller than the raven."""
+    black = lambda p: np.tile(colour("#24242d"), (len(p), 1)) * (0.88 + value_noise(p[:, 0] * 1.8 + p[:, 2], p[:, 1] * 1.8)[..., None] * 0.24)
     def grey_and_black(p):
-        out = np.tile(colour("#a2a2a8"), (len(p), 1)) * (0.88 + value_noise(p[:, 0] * 2 + p[:, 2], p[:, 1] * 2)[..., None] * 0.2)
-        bib = (p[:, 1] > 3.2 + (8.2 - p[:, 2]) * 0.9) & (np.abs(p[:, 0]) < 2.2)  # the black throat and upper breast
-        return np.where(bib[..., None], colour("#1d1d24"), out)
-    black = lambda p: np.tile(colour("#212129"), (len(p), 1)) * (0.8 + value_noise(p[:, 0] * 1.8 + p[:, 2], p[:, 1] * 1.8)[..., None] * 0.45)
-    parts = [] if frame in AIR else bird_legs(1.2, 3.8, "#1a1a20")
-    parts.append((fur(smooth_union([ell((0, -0.5, 7.4), (3.3, 6, 3.8)), ell((0, 4.2, 8), (2.3, 2.1, 2.6))], 1.2), 0.18, 2.4, 3), grey_and_black))
-    parts.append((tube((0, -5.6, 7.6), (0, -10, 6.6), 1.5, 0.95), black))
-    parts += bird_wings(frame, 3.3, -1.6, 8.2, 11.5, black, (0.6, 4.6, 2))
-    down = (1.5, 6.5) if frame == 5 else (0, 0)
-    head = [(fur(ell((0, 5.8, 11), (2.3, 2.7, 2.3)), 0.2, 2.2, 5), black), (tube((0, 8, 11.2), (0, 10.8, 10.4), 0.95, 0.26), flat("#15151b")),
-            *eyes(1.7, 7.1, 11.7, 0.38, "#3a3a42")]
-    return parts + shifted(head, *down)
+        out = np.tile(colour("#adadb3"), (len(p), 1)) * (0.94 + value_noise(p[:, 0] * 2 + p[:, 2], p[:, 1] * 2)[..., None] * 0.12)
+        bib = (p[:, 1] > 4.3 + (8.4 - p[:, 2]) * 0.55 + np.abs(p[:, 0]) * 0.4)  # the black throat and upper breast
+        return np.where(bib[..., None], colour("#24242d"), out)
+    return corvid(frame, grey_and_black, black, 0.86, False)
 
 
 def cuonja(frame):
@@ -1036,10 +1286,10 @@ def cuonja(frame):
     parts = [] if frame in AIR else bird_legs(1.8, 4, "#e5862c")
     parts.append((fur(smooth_union([ell((0, -1.4, 7.6), (4.4, 7.2, 4.3)), tube((0, -8, 8.4), (0, -10.4, 9), 1.8, 0.7)], 1.4), 0.18, 2, 3), barred))
     parts += bird_wings(frame, 4, -2, 9.4, 12, barred, (0.9, 5.6, 2.8))
-    down = (2, 9) if frame == 5 else (0, 0)
+    down = head_at(frame, 2, 9)
     head = [(smooth_union([tube((0, 4.2, 9.6), (0, 5.6, 13.6), 1.9, 1.3), tube((0, 5.6, 13.6), (0, 5.9, 16.4), 1.3, 1.15), ell((0, 6.7, 17.1), (1.6, 2.2, 1.5))], 0.8), dark),
             (tube((0, 8.4, 16.9), (0, 10.7, 16.1), 0.78, 0.42), lambda p: np.where(((p[:, 1] > 9.3) & (p[:, 1] < 10.2))[..., None], colour("#e98a2c"), colour("#1b1a1c"))),
-            *eyes(1.3, 7.6, 17.6, 0.34)]
+            *eyes(1.12, 7.7, 17.5, 0.46)]
     return parts + shifted(head, *down)
 
 
@@ -1938,10 +2188,12 @@ POSES = {
 
 def centre_of(field):
     """Roughly the middle of a part, however small: found coarsely, then looked at closely."""
-    grid = np.mgrid[-30:30:1, -30:30:1, 0:42:1].reshape(3, -1).T
-    values = field(grid)
-    near = grid[np.argmin(values)]
-    fine = np.mgrid[-4:4:0.16, -4:4:0.16, -4:4:0.16].reshape(3, -1).T + near
+    grid = np.mgrid[-24:26:2, -24:26:2, 0:42:2].reshape(3, -1).T.astype(float)
+    near = grid[np.argmin(field(grid))]
+    for step in (1, 0.5, 0.25):  # a part may be smaller than the grid's steps
+        close = np.mgrid[-2:3, -2:3, -2:3].reshape(3, -1).T * step + near
+        near = close[np.argmin(field(close))]
+    fine = np.mgrid[-4:4.1:0.5, -4:4.1:0.5, -4:4.1:0.5].reshape(3, -1).T + near
     inside = fine[field(fine) < 0]
     return inside.mean(axis=0) if len(inside) else near
 
@@ -1977,7 +2229,7 @@ def asleep(name, make):
     head_lift = np.array([0, 0, pose["drop"] + pose["head_down"]], float)
     parts = []
     closing = []
-    for field, paint in make(0):
+    for field, paint in make(12):  # standing, but for a tail that has to lie down
         if getattr(field, "spot", False):
             continue
         at = centre_of(field)
@@ -2012,21 +2264,6 @@ def grazing(name, make):
     return parts
 
 
-def galloping(name, make, frame):
-    """Long strides, the body rising and falling, and the tail lifted out behind."""
-    pose = POSES[name]
-    root = np.array(pose["root"], float)
-    lift = np.array([0, 0, 0.9 if frame == 10 else 0.2], float)
-    parts = []
-    for field, paint in make(frame):
-        centre = centre_of(field)
-        if centre[1] < pose["tail_y"] and centre[2] > root[2] * 0.4:
-            parts.append(moved(field, paint, lambda p: turned_x(p - lift, root, 38)))
-        else:
-            parts.append(moved(field, paint, lambda p: p - lift))
-    return parts
-
-
 POSES.update({f"beana-{breed}": POSES["beana"] for breed in DOGS})
 POSES["gumpe"] = POSES["beana"]
 POSES["geatki"] = dict(POSES["beana"], drop=1.8)
@@ -2042,35 +2279,82 @@ for _name, _k in RODENTS.items():
     POSES[_name] = dict(POSES["sahpan"], head_y=2.4, neck=(0, 2, 3.2), tail_y=-3.7, root=(0, -3.6, 2.2), graze=34)
 
 
-def walking(name, make, frame):
-    """The body rises a little as a pair of legs passes, and the head nods with the steps."""
+LEG_PARTS = {"boazu": 12, "goddi": 12, "guovza": 24}  # how many of a model's first parts are its legs, each with its foot in place already; 8 for others
+
+
+def pacing(name, make, frame):
+    """The body, head and tail in a walk or a run with every step drawn."""
+    kind, pace, along = pace_of(name, frame)
     pose = POSES[name]
-    neck = np.array(pose["neck"], float)
-    lift = np.array([0, 0, 0.3 if frame in (21, 23) else 0], float)
-    nod = {20: -3, 21: 2, 22: -3, 23: 2}[frame]
+    neck, root, middle = np.array(pose["neck"], float), np.array(pose["root"], float), np.array((0, 0, pose["root"][2]), float)
+    turn = 2 * np.pi * along
+    much = min(1, root[2] / POSES["boazu"]["root"][2])  # a small one's body rises and falls less
+    if kind == "walk":  # up and down with each pair of steps, the head nodding against it
+        lift, tilt, nod, tail = 0.16 * much * np.cos(2 * turn), 0, 2.6 * np.sin(2 * turn), 0
+    elif pace["order"][0] == pace["order"][3]:  # a trot: level, bouncing with each pair of legs
+        lift, tilt, nod, tail = much * (0.4 + 0.45 * np.cos(2 * turn - 2 * np.pi * 0.86)), 0, 1.5 * np.sin(2 * turn), 0
+    else:  # up in the air once the fore feet have pushed off, then down on the hind ones; the neck evens it out
+        lift, tilt, nod, tail = much * (0.5 + 0.8 * np.cos(turn - 2 * np.pi * 0.94)), 4.2 * np.sin(turn - 2 * np.pi * 0.2), -5.5 * np.sin(turn - 2 * np.pi * 0.2) + 5, 38
+    up = np.array([0, 0, lift], float)
+    body = lambda p: turned_x(p - up, middle, tilt)
     parts = []
-    for field, paint in make(frame):
+    for i, (field, paint) in enumerate(make(frame)):
         centre = centre_of(field)
-        if centre[2] < pose["drop"] * 0.55 + 0.5:  # a foot stays on the ground
+        if i < LEG_PARTS.get(name, 8):
             parts.append((field, paint))
         elif is_head(pose, centre):
-            parts.append(moved(field, paint, lambda p: turned_x(p - lift, neck, nod)))
+            parts.append(moved(field, paint, lambda p: turned_x(body(p), neck, nod)))
+        elif tail and centre[1] < pose["tail_y"] and centre[2] > root[2] * 0.4:
+            parts.append(moved(field, paint, lambda p: turned_x(body(p), root, tail)))
         else:
-            parts.append(moved(field, paint, lambda p: p - lift))
+            parts.append(moved(field, paint, body))
     return parts
+
+
+def leaning(field, paint, about, degrees):
+    return moved(field, paint, lambda p: turned_x(p, np.array(about, float), degrees))
+
+
+def hopping(name, make):
+    """A hop: nose up as it leaves the ground, and down as it lands."""
+    def made(frame):
+        hop = hop_of(frame)
+        if hop is None:
+            return make(frame)
+        nose = -np.cos(np.pi * hop)
+        if name != "oarri":
+            return [leaning(field, paint, (0, 0, 4), nose * (9 if name == "njoammil" else 13)) for field, paint in make(frame)]
+        # A squirrel sits up to eat, but hops along on all fours: its back comes down level, its head stays up and its tail streams out behind.
+        parts, pose = [], POSES[name]
+        for field, paint in make(frame):
+            centre = centre_of(field)
+            if is_head(pose, centre):
+                field, paint = leaning(field, paint, pose["neck"], -46)
+            if centre[1] < pose["tail_y"]:
+                parts.append(leaning(field, paint, pose["root"], -46 + nose * 14))
+            else:
+                parts.append(leaning(field, paint, (0, -0.8, 2.6), 50 + nose * 12))
+        return parts
+    return made
+
+
+def stepping(name, make):
+    """A bird that walks."""
+    def made(frame):
+        FRAME["feet"] = paces(name, frame)
+        return make(frame)
+    return made
 
 
 def mammal(name, make):
     def made(frame):
-        FRAME["now"] = frame
-        if frame in (20, 21, 22, 23):
-            return walking(name, make, frame)
+        FRAME["feet"] = paces(name, frame)
+        if pace_of(name, frame):
+            return pacing(name, make, frame)
         if frame == 12:
             return asleep(name, make)
         if frame == 13:
             return grazing(name, make)
-        if frame in (10, 11) and name not in ("njoammil", "oarri"):
-            return galloping(name, make, frame)
         return make(frame)
     return made
 
@@ -2082,42 +2366,84 @@ def larger(make, size):
     return made
 
 
-WALKS = (0, 8, 9, 10, 11, 12, 13, 20, 21, 22, 23)  # standing, a tail swished each way, a gallop, asleep, head down, and four of a walk
-FLIES = (0, 5, 30, 31, 32, 33)  # standing, pecking, and four of a wingbeat
+# How large each is drawn. Real sizes are pressed together, so that a mouse can still be seen and a moose fits the screen, but whatever is
+# larger in life is larger here: a cow is longer than a reindeer, a raven larger than a crow, a stoat smaller than a marten.
+SIZES = {
+    "boazu": 1.04, "goddi": 1.1, "ealga": 1.3, "gussa": 1.32, "guovza": 1.16, "savza": 1.28, "spiidni": 1.3, "gahttu": 0.98, "njoammil": 0.98, "oarri": 0.84, "cuoppu": 0.68, "sahpan": 0.72,
+    "neahti": 0.95, "buoidda": 0.92, "ceavrris": 1.02, "madjit": 1.1, "buovnnjat": 0.86, "goddesahpan": 0.96,
+    "goaskin": 1.04, "njukca": 1.16, "cuonja": 0.96, "beahceloddi": 1, "goahppil": 0.86, "garanas": 0.84, "garja": 0.78, "rievssat": 1.12, "jievjaskuolfi": 0.92, "skuolfi": 0.8, "vuonccis": 0.95, "loddi": 0.68,
+    "beaiveloddi": 0.85,
+}
+WALKS = (0, 8, 9, 12, 13)  # standing, a tail swished each way, asleep and head down; the steps of its walk and run are added below
+FLIES = (0, 5, *range(30, 38))  # standing, pecking, and a wingbeat
+HOPS = tuple(range(HOP_FROM, HOP_FROM + HOP_FRAMES))
 ANIMALS = {
-    "boazu": (mammal("boazu", boazu), WALKS), "rieban": (mammal("rieban", rieban), WALKS), "guovza": (mammal("guovza", guovza), (0, 10, 11, 12, 13, 20, 21, 22, 23)), "rievssat": (larger(rievssat, 1.4), FLIES),
-    "beana": (mammal("beana", beana), (0, 5, 6, 10, 11, 12, 13, 20, 21, 22, 23)), "njoammil": (mammal("njoammil", njoammil), (0, 1, 12, 13)), "oarri": (mammal("oarri", oarri), (0, 1, 8, 9, 12)), "cuoppu": (cuoppu, (0, 1)),
+    "boazu": (mammal("boazu", boazu), WALKS), "rieban": (mammal("rieban", rieban), WALKS), "guovza": (mammal("guovza", guovza), (0, 12, 13)), "rievssat": (rievssat, FLIES),
+    "beana": (mammal("beana", beana), (0, 5, 6, 12, 13)), "njoammil": (hopping("njoammil", mammal("njoammil", njoammil)), (0, 12, 13, *HOPS)), "oarri": (hopping("oarri", mammal("oarri", oarri)), (0, 8, 9, 12, *HOPS)), "cuoppu": (hopping("cuoppu", cuoppu), (0, *HOPS)),
     "sahpan": (mammal("sahpan", sahpan), WALKS), "gahttu": (mammal("gahttu", gahttu), WALKS), "savza": (mammal("savza", savza), WALKS), "gussa": (mammal("gussa", gussa), WALKS), "spiidni": (mammal("spiidni", spiidni), WALKS),
     "goahppil": (goahppil, FLIES), "garanas": (garanas, FLIES), "njukca": (njukca, FLIES), "goaskin": (goaskin, FLIES),
     "jievjaskuolfi": (jievjaskuolfi, FLIES), "beahceloddi": (beahceloddi, FLIES), "beaiveloddi": (beaiveloddi, (40, 41, 42, 43, 44, 45)),
 }
-DOG_FRAMES = (0, 5, 6, 10, 11, 12, 13, 20, 21, 22, 23)
+DOG_FRAMES = (0, 5, 6, 12, 13)
 for breed, b in DOGS.items():
     ANIMALS[f"beana-{breed}"] = (larger(mammal(f"beana-{breed}", canine_maker(b)), BREEDS[breed]), DOG_FRAMES)
 for name, (size, b) in WILD.items():
     ANIMALS[name] = (larger(mammal(name, canine_maker(b)), size), WALKS)
-ANIMALS["goddi"] = (larger(mammal("goddi", goddi), 1.05), WALKS)
-ANIMALS["ealga"] = (larger(mammal("ealga", ealga), 1.3), WALKS)
-ANIMALS["madjit"] = (larger(mammal("madjit", madjit), 1.1), (0, 8, 9, 12, 13, 20, 21, 22, 23))
-# The smallest are drawn a little bigger than life, as the ptarmigan is, so that they can be told apart in the world.
-SHOWN_BIGGER = {"buoidda": 1.2, "buovnnjat": 1.35, "goddesahpan": 1.45}
+ANIMALS["goddi"] = (mammal("goddi", goddi), WALKS)
+ANIMALS["ealga"] = (mammal("ealga", ealga), WALKS)
+ANIMALS["madjit"] = (mammal("madjit", madjit), WALKS)
 for name, m in MUSTELIDS.items():
-    ANIMALS[name] = (larger(mammal(name, lambda frame, m=m: mustelid(frame, m)), SHOWN_BIGGER.get(name, 1)), WALKS)
+    ANIMALS[name] = (mammal(name, lambda frame, m=m: mustelid(frame, m)), WALKS)
 for name, k in RODENTS.items():
-    ANIMALS[name] = (larger(mammal(name, lambda frame, k=k: rodent(frame, k)), SHOWN_BIGGER[name]), WALKS)
+    ANIMALS[name] = (mammal(name, lambda frame, k=k: rodent(frame, k)), WALKS)
 ANIMALS["garja"] = (garja, FLIES)
 ANIMALS["cuonja"] = (cuonja, FLIES)
+ANIMALS.update({"loddi": (loddi, FLIES), "skuolfi": (skuolfi, FLIES), "vuonccis": (vuonccis, (0, 5))})
+# How each steps: how far its feet go and how high its legs are, in its model's own measure, and how it runs.
+STEPS = {
+    "goddi": (2.1, 13.4), "ealga": (2.6, 15.6, "trot"), "gussa": (2, 9.6), "guovza": (1.9, 11), "savza": (1.3, 5.4), "spiidni": (1.2, 5),
+    "rieban": (1.5, 6.4), "gahttu": (1.4, 5.6), "gumpe": (1.75, 7.1), "geatki": (1.35, 4.5), "albbas": (1.75, 7.3), "madjit": (0.9, 2.6, "trot"),
+    "neahti": (1.2, 4.3, "bound"), "buoidda": (1.0, 2.95, "bound"), "ceavrris": (1.4, 4, "bound"), "sahpan": (0.9, 1.5), "buovnnjat": (0.8, 1.4), "goddesahpan": (0.8, 1.4),
+    "beana": (1.6, 6.3), **{f"beana-{breed}": (1.6, 6.3) for breed in DOGS},
+}
+SCALES = {**{f"beana-{breed}": size for breed, size in BREEDS.items()}, **{name: size for name, (size, _) in WILD.items()}, **SIZES}
+PACES.update({name: steps_for(step[0], step[1], SCALES.get(name, 1), *step[2:]) for name, step in STEPS.items()})
+PACES["boazu"] = {"walk": dict(frames=12, reach=2.6, down=0.64, high=2.3, order=WALK_ORDER), "run": dict(frames=6, reach=4.6, high=4.2, **RUNS["gallop"])}
+PACES.update({"goahppil": bird_steps(1.5, 4), "beahceloddi": bird_steps(1.7, 5), "njukca": bird_steps(1.4, 4), "cuonja": bird_steps(1.4, 4), "vuonccis": bird_steps(1.3, 3.8)})
+for name, kinds in PACES.items():
+    make, frames = ANIMALS[name]
+    if "run" not in kinds:
+        make = stepping(name, make)
+    ANIMALS[name] = (make, (*frames, *(first + i for kind, first in (("walk", WALK_FROM), ("run", RUN_FROM)) if kind in kinds for i in range(kinds[kind]["frames"]))))
+for name, size in SIZES.items():
+    ANIMALS[name] = (larger(ANIMALS[name][0], size), ANIMALS[name][1])
 for name, make in FOOD_MODELS.items():
     ANIMALS[name] = (make, (0,))
 for name, make in SHOP_THINGS.items():
     ANIMALS[name] = ((lambda frame, make=make: make()), (0,))
 ANIMALS["meat_grinder"] = (meat_grinder, (0, 1, 2, 3))
+# The worker's trolley turns with them: 48 ways round, 12 to each row. Numbered from 100, as the smaller numbers mean a tail's swish or a step.
+TURNING = {f"stock_trolley-{n}" for n in range(4)}
+for name in TURNING:
+    ANIMALS[name] = (ANIMALS[name][0], tuple(range(100, 112)))
 # Only ever seen from one side.
-ONE_SIDED = set(FOOD_MODELS) | set(SHOP_THINGS) | {"meat_grinder"}
+ONE_SIDED = (set(FOOD_MODELS) | set(SHOP_THINGS) | {"meat_grinder"}) - TURNING
 
 
 # -------------------------------------------------------------- the pictures
-def render(parts, facing):
+REACH = np.mgrid[-36:38:2, -36:38:2, -6:54:2].reshape(3, -1).T.astype(float)
+
+
+def boxes_of(parts):
+    """Roughly the box that each part of a model fits in, so that a picture's pixels only need to ask the parts that may be there."""
+    boxes = []
+    for field, _ in parts:
+        near = REACH[field(REACH) < 2]
+        boxes.append((near.min(axis=0) - 1.5, near.max(axis=0) + 1.5) if len(near) else (np.array([-60, -60, -20.0]), np.array([60, 60, 80.0])))
+    return boxes
+
+
+def render(parts, facing, boxes=None):
     """One picture, looking along the world's angle, the model turned to face this way."""
     fx, fy = facing
     w, h = CELL_W * DETAIL, CELL_H * DETAIL
@@ -2127,15 +2453,35 @@ def render(parts, facing):
     base = np.stack([vv.ravel() + uu.ravel() / 2, vv.ravel() - uu.ravel() / 2, np.zeros(uu.size)], axis=1)
     def built(p):
         return np.stack([p[:, 0] * fy - p[:, 1] * fx, p[:, 1] * fy + p[:, 0] * fx, p[:, 2]], axis=1)
-    nearest = lambda p: np.minimum.reduce([field(built(p)) for field, _ in parts])
+    # Which pixels each part may be seen at: its box's corners turned as the model is, and laid on the picture.
+    maybe = []
+    for low, high in boxes or boxes_of(parts):
+        corners = np.array([[x, y, z] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+        x, y = corners[:, 0] * fy + corners[:, 1] * fx, corners[:, 1] * fy - corners[:, 0] * fx
+        cu, cv = x - y, (x + y) / 2 - corners[:, 2]
+        maybe.append(((uu > cu.min()) & (uu < cu.max()) & (vv > cv.min()) & (vv < cv.max())).ravel())
+    def distances(p, pixels):
+        q = built(p)
+        for (field, _), seen in zip(parts, maybe):
+            here = seen[pixels]
+            if here.any():
+                yield here, field(q[here])
+            else:
+                yield here, None
+    def nearest(p, pixels):
+        d = np.full(len(p), 1e3)
+        for here, found in distances(p, pixels):
+            if found is not None:
+                d[here] = np.minimum(d[here], found)
+        return d
     t = np.full(len(base), 62.0)
     hit = np.zeros(len(base), bool)
-    live = np.arange(len(base))
     root3 = np.sqrt(3)
+    live = np.nonzero(np.any(maybe, axis=0))[0]
     for _ in range(90):
         if not len(live):
             break
-        d = nearest(base[live] + t[live, None])
+        d = nearest(base[live] + t[live, None], live)
         arrived = d < 0.02
         hit[live[arrived]] = True
         t[live] -= np.maximum(d, 0.02) / root3 * 0.85
@@ -2146,11 +2492,17 @@ def render(parts, facing):
         return out
     p = base[at] + t[at, None]
     e = 0.05
-    normal = np.stack([nearest(p + np.eye(3)[i] * e) - nearest(p - np.eye(3)[i] * e) for i in range(3)], axis=1)
+    normal = np.stack([nearest(p + np.eye(3)[i] * e, at) - nearest(p - np.eye(3)[i] * e, at) for i in range(3)], axis=1)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-6)
     lit = normal @ LIGHT
     q = built(p)
-    which = np.argmin([field(q) for field, _ in parts], axis=0)
+    which, least = np.zeros(len(p), int), np.full(len(p), np.inf)
+    for i, (here, found) in enumerate(distances(p, at)):
+        if found is not None:
+            closer = np.zeros(len(p), bool)
+            closer[here] = found < least[here]
+            least[closer] = found[closer[here]]
+            which[closer] = i
     rgb = np.zeros((len(p), 3))
     for i, (_, paint) in enumerate(parts):
         chosen = which == i
@@ -2170,10 +2522,46 @@ def render(parts, facing):
     return out
 
 
-def make_picture(spec):
-    name, row, column = spec
+def make_pictures(spec):
+    """One pose, from each side it's seen from: the model is only built once."""
+    name, rows, column = spec
     make, frames = ANIMALS[name]
-    return name, row, column, render(make(frames[column]), FACINGS[row])
+    FRAME["feet"] = None  # as the animal before left them
+    parts = make(frames[column])
+    boxes = boxes_of(parts)
+    pictures = []
+    for row in range(rows):
+        facing = FACINGS[row]
+        if name in TURNING:  # a quarter of the way round to a row
+            a = (row + column / len(frames)) * np.pi / 2
+            facing = (np.sin(a), np.cos(a))
+        pictures.append(render(parts, facing, boxes))
+    return name, column, pictures
+
+
+def packed(whole, x0, y0):
+    """Many poses in one sheet, each cut to what shows of it, in shelves with the tallest first: side by side at one size, a third or more
+    of a sheet was empty, and it all takes memory in the game. Also six numbers for each, row by row: where it is in the sheet, its size, and
+    where it belongs from x0 and y0. In the whole picture they're cut at every fourth pixel, so that they're still at whole ones when smaller."""
+    cut = []
+    for picture in whole:
+        ys, xs = np.nonzero(picture[:, :, 3].any(axis=1))[0], np.nonzero(picture[:, :, 3].any(axis=0))[0]
+        left, top = int(xs[0]) // 4 * 4, int(ys[0]) // 4 * 4
+        cut.append((left, top, (int(xs[-1]) + 4 - left) // 4 * 4, (int(ys[-1]) + 4 - top) // 4 * 4))
+    wide = max(max(c[2] for c in cut), int(np.sqrt(sum(c[2] * c[3] for c in cut)) * 1.15) // 4 * 4)
+    at, x, y, high = {}, 0, 0, 0
+    for i in sorted(range(len(cut)), key=lambda i: (-cut[i][3], i)):
+        _, _, w, h = cut[i]
+        if x + w > wide:
+            x, y, high = 0, y + high, 0
+        at[i] = (x, y)
+        x, high = x + w, max(high, h)
+    sheet, cells = np.zeros((y + high, wide, 4), np.uint8), []
+    for i, (left, top, w, h) in enumerate(cut):
+        piece = whole[i][top:top + h, left:left + w]
+        sheet[at[i][1]:at[i][1] + piece.shape[0], at[i][0]:at[i][0] + piece.shape[1]] = piece
+        cells += [*at[i], w, h, left - x0, top - y0]
+    return sheet, cells
 
 
 def main():
@@ -2181,11 +2569,12 @@ def main():
     # Given names, only those are made, and the rest of animals.js stays as it is.
     names = sys.argv[1:] or list(ANIMALS)
     rows_of = lambda name: 1 if name in ONE_SIDED else 4
-    specs = [(name, row, column) for name in names for row in range(rows_of(name)) for column in range(len(ANIMALS[name][1]))]
+    specs = [(name, rows_of(name), column) for name in names for column in range(len(ANIMALS[name][1]))]
     pictures = {}
     with ProcessPoolExecutor(max_workers=6) as pool:
-        for name, row, column, picture in pool.map(make_picture, specs):
-            pictures[name, row, column] = picture
+        for name, column, made in pool.map(make_pictures, specs):
+            for row, picture in enumerate(made):
+                pictures[name, row, column] = picture
     # Each sheet holds only the part of the picture that its animal ever fills, as a whole one would take a lot of memory.
     sizes = {}
     for name in names:
@@ -2195,17 +2584,26 @@ def main():
         ys, xs = np.nonzero(solid.any(axis=1))[0], np.nonzero(solid.any(axis=0))[0]
         x0, x1, y0, y1 = int(xs[0]), int(xs[-1]) + 1, int(ys[0]), int(ys[-1]) + 1
         w, h = x1 - x0, y1 - y0
-        sheet = np.zeros((h * rows, w * len(frames), 4), np.uint8)
-        for r in range(rows):
-            for c in range(len(frames)):
-                sheet[r * h:(r + 1) * h, c * w:(c + 1) * w] = pictures[name, r, c][y0:y1, x0:x1]
-        Image.fromarray(sheet, "RGBA").save(OUT / f"{name}.png", optimize=True)
         sizes[name] = {"frames": list(frames), "rows": rows, "x": x0, "y": y0, "w": w, "h": h}
+        if rows > 1 and len(frames) > 1 and name not in TURNING:
+            sheet, sizes[name]["cells"] = packed([pictures[name, r, c] for r in range(rows) for c in range(len(frames))], x0, y0)
+        else:
+            sheet = np.zeros((h * rows, w * len(frames), 4), np.uint8)
+            for r in range(rows):
+                for c in range(len(frames)):
+                    sheet[r * h:(r + 1) * h, c * w:(c + 1) * w] = pictures[name, r, c][y0:y1, x0:x1]
+        Image.fromarray(sheet, "RGBA").save(OUT / f"{name}.png", optimize=True)
+        for kind, first in (("walk", WALK_FROM), ("run", RUN_FROM)):  # its first picture, how many, and how far the animal goes in them all
+            if kind in PACES.get(name, {}):
+                pace = PACES[name][kind]
+                sizes[name][kind] = [first, pace["frames"], round(pace_length(pace) * SCALES.get(name, 1), 2)]
+        if HOP_FROM in frames:
+            sizes[name]["hop"] = [HOP_FROM, HOP_FRAMES]
     # People are made by tools/make_mahtte.py, into the same list.
     _old = (OUT / "animals.js").read_text(encoding="utf-8")
     sizes = {**json.loads(_old[_old.index("{"):_old.rindex("}") + 1]), **sizes}
     (OUT / "animals.js").write_text("// Generated by tools/make_animals.py: what each animal's sheet holds.\nwindow.MAHTTE_ANIMALS = " + json.dumps(sizes, separators=(",", ":")) + ";\n", encoding="utf-8")
-    print(len(specs), "pictures written")
+    print(len(pictures), "pictures written")
 
 
 if __name__ == "__main__":

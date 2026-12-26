@@ -65,7 +65,7 @@ body.menu #game-title { display: block; }
 }
 #prompt .target.long { font-size: 24px; }
 #prompt .stars { margin-left: auto; color: #ffd24a; letter-spacing: 2px; white-space: nowrap; }
-#prompt button, #card button {
+#prompt button, #card:where(:not(.places)) button {
   font: inherit;
   font-weight: 700;
   padding: 8px 18px;
@@ -179,88 +179,8 @@ body.menu #top-hint { display: none; }
 }
 #card canvas { width: auto; height: 72px; flex: none; image-rendering: pixelated; }
 body.menu #view, body.menu #pad, body.menu #in-game { display: none; }
-#card.places { display: block; padding: 24px 14px 14px; background: var(--sami-stripe), var(--sami-blue); border-radius: 10px; }
-.demo-notice { margin: 0 0 10px; padding: 6px 10px; font-size: 14px; line-height: 1.3; color: #14213d; background: #f4f1e8; border-left: 5px solid var(--sami-red); border-radius: 4px; }
-.speech-switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin-bottom: 10px; }
-#card.places .speech-switch { min-height: 36px; font-weight: 400; }
-#card.places .speech-switch[aria-pressed=true] { color: #14213d; background: var(--sami-yellow); border-color: var(--sami-yellow); }
-.mode-hint { margin: -4px 0 10px; font-size: 14px; color: #dbe6f5; }
-.mode-hint:empty { display: none; }
 #hear-again { min-height: 38px; padding: 4px 14px; font: inherit; font-weight: 700; color: #14213d; background: #f7c919; border: 0; border-radius: 8px; cursor: pointer; }
 .heard { max-height: 160px; overflow-y: auto; }
-.who { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-weight: 700; }
-#card .who canvas { width: 36px; height: 60px; }
-/* A frame around each section of the menu, coloured by how far along its places are. */
-.menu-section { --frame: #f2c14e; margin-top: 14px; padding: 0 10px 10px; border: 3px solid var(--frame); border-radius: 10px; background: rgba(8, 20, 50, 0.35); }
-.menu-section.ready { --frame: #5cc26e; }
-.menu-section.partly { --frame: #ffc61e; }
-.menu-section.group { --frame: #7fb6e6; }
-.menu-section h3 { margin: 0 -10px 10px; padding: 6px 12px; color: #14213d; background: var(--frame); border-radius: 6px 6px 0 0; font-size: 16px; font-weight: 700; }
-.menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.menu-grid.levels { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
-#card.places button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 10px 6px;
-  border: 1px solid #3f6cb8;
-  border-radius: 8px;
-  font: inherit;
-  font-weight: 700;
-  color: #f4f1e8;
-  background: var(--sami-blue-dark);
-  cursor: pointer;
-}
-#card.places .menu-grid button { min-height: 150px; justify-content: center; }
-/* A place not open yet: greyed out, and not to be pressed. */
-#card.places .menu-grid button.closed { filter: grayscale(1); opacity: 0.5; cursor: not-allowed; }
-#card.places .menu-grid button.closed:hover { transform: none; }
-#card.places .who #change-player { margin-left: auto; padding: 10px 14px; font-weight: 400; flex: none; }
-#card.places #menu-back { margin-bottom: 10px; padding: 10px 16px; font-weight: 400; }
-#card.places button.continue { width: 100%; flex-direction: row; justify-content: flex-start; flex-wrap: wrap; gap: 14px; margin-bottom: 10px; padding: 8px 16px; color: #14213d; background: var(--sami-yellow); border-color: var(--sami-yellow); }
-#card.places .continue canvas { height: 48px; }
-#card.places .continue small { margin-left: auto; color: #3d4a66; }
-#card.places .title { font-size: 19px; }
-#card.places .example { font-weight: 400; color: var(--sami-yellow); }
-#card.places button:hover { background: #164a9e; }
-#card.places button.continue:hover { background: #ffd93d; }
-#card.places button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-@media (max-width: 520px) {
-  .menu-grid { grid-template-columns: repeat(2, 1fr); }
-  #card.places { padding: 20px 10px 10px; }
-  #card.places .menu-grid button { min-height: 94px; padding: 6px; gap: 2px; }
-  #card.places .menu-grid canvas { height: 44px; }
-  #card.places .title { font-size: 17px; }
-  .menu-grid { gap: 8px; }
-  #card .who canvas { width: 24px; height: 40px; }
-  .who, .demo-notice { margin-bottom: 8px; }
-  #card.places button.continue { margin-bottom: 8px; }
-  #card.places button.continue { padding: 6px 12px; }
-  #card.places .continue canvas { height: 36px; }
-  .demo-notice { font-size: 13px; }
-  /* Levels as rows, with the picture beside its words, so none is left alone on a line. */
-  .menu-grid.levels { grid-template-columns: 1fr; }
-  #card.places .levels button { display: grid; grid-template-columns: 96px 1fr; justify-items: start; column-gap: 12px; min-height: 96px; padding: 8px 12px; text-align: left; }
-  #card.places .levels canvas { grid-row: 1 / span 4; justify-self: center; }
-}
-#card.places .menu-grid canvas { height: 60px; } }
-#card.places button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 10px 6px;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  font-weight: 700;
-  color: #f4f1e8;
-  background: #3b5564;
-  cursor: pointer;
-}
-#card.places .menu-grid canvas { height: 72px; max-width: 100%; object-fit: contain; }
-#card.places small { font-weight: 400; color: #dbe6f5; }
 #prompt .aim-of { font-size: 20px; color: #ffe08a; }
 #prompt .shopping { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 24px; margin: 0; padding-left: 20px; font-size: 16px; }
 #prompt .shopping .now { font-weight: 700; color: #ffe08a; }
@@ -269,15 +189,15 @@ body.menu #view, body.menu #pad, body.menu #in-game { display: none; }
 #card .translation { font-size: 22px; }
 #card .note { font-size: 16px; color: #c9d6dc; }
 #card.right { background: #2f6a3f; }
-/* The character screen, in the colours of the Sámi flag: one panel, with the character beside its choices. */
+/* The character screen: one panel, with the character beside its choices. */
 #card.chooser {
   display: grid;
   grid-template-columns: 200px 1fr;
   align-items: stretch;
   gap: 16px;
   padding: 24px 18px 18px;
-  background: var(--sami-stripe), var(--sami-blue);
-  border-radius: 10px;
+  background: var(--panel);
+  border-radius: 18px;
 }
 #card.chooser figure {
   display: flex;
@@ -288,13 +208,13 @@ body.menu #view, body.menu #pad, body.menu #in-game { display: none; }
   margin: 0;
   padding: 10px 0;
   border-radius: 8px;
-  background: #0a2f6c;
+  background: var(--leaf);
 }
 #card.chooser figure canvas { width: 120px; height: 200px; }
 #card.chooser figcaption { font-size: 20px; font-weight: 700; color: var(--sami-yellow); }
 .choices { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .choice { display: flex; flex-direction: column; gap: 4px; }
-#card .choice .note { color: #dbe6f5; }
+#card .choice .note { color: var(--soft); }
 .options { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .eye-slider { display: grid; grid-template-columns: 1fr 76px; align-items: center; gap: 10px; min-height: 40px; }
 .eye-slider span { font-weight: 700; color: #fff; }
@@ -309,15 +229,15 @@ body.menu #view, body.menu #pad, body.menu #in-game { display: none; }
   min-height: 42px;
   padding: 6px 4px;
   color: #f4f1e8;
-  background: #0a2f6c;
-  border: 1px solid #3f6cb8;
+  background: var(--leaf);
+  border: 1px solid var(--edge);
   border-radius: 8px;
 }
-#card .choice button:hover { background: #164a9e; }
+#card .choice button:hover { background: var(--leaf-hover); }
 #card .choice button[aria-pressed=true] { color: #14213d; background: var(--sami-yellow); border-color: var(--sami-yellow); font-weight: 700; }
 .swatch { flex: none; width: 14px; height: 14px; border: 1px solid #14213d; border-radius: 50%; }
-#card #ready { min-height: 50px; margin-top: 2px; font-size: 20px; font-weight: 700; color: #fff; background: var(--sami-red); border: 0; border-radius: 8px; }
-#card #ready:hover { background: #e23340; }
+#card #ready { min-height: 50px; margin-top: 2px; font-size: 20px; font-weight: 700; color: #1c1a08; background: var(--sami-yellow); border: 0; border-radius: 8px; }
+#card #ready:hover { background: #ffd93d; }
 #card.chooser button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 @media (max-width: 520px) {
   #card.chooser { grid-template-columns: 1fr; gap: 12px; padding: 22px 12px 12px; }
@@ -336,9 +256,9 @@ body.menu #view, body.menu #pad, body.menu #in-game { display: none; }
 #card.chooser .saved-players { grid-column: 1 / -1; }
 #card.chooser .saved-players h3 { margin: 0 0 8px; color: var(--sami-yellow); }
 .player-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-#card.chooser .player-grid button.player { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px; color: #f4f1e8; background: #0a2f6c;
-  border: 1px solid #3f6cb8; border-radius: 8px; cursor: pointer; font: inherit; }
-#card.chooser .player-grid button.player:hover { background: #164a9e; }
+#card.chooser .player-grid button.player { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px; color: #f4f1e8; background: var(--leaf);
+  border: 1px solid var(--edge); border-radius: 8px; cursor: pointer; font: inherit; }
+#card.chooser .player-grid button.player:hover { background: var(--leaf-hover); }
 .player .portrait { width: 64px; height: 64px; border-width: 3px; }
 .player .who-name { font-size: 18px; font-weight: 700; color: var(--sami-yellow); }
 .player .bests { width: 100%; margin: 2px 0 0; padding: 0; list-style: none; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -426,14 +346,6 @@ body.menu #view, body.menu #pad, body.menu #in-game { display: none; }
 @media (pointer: coarse) { #pad, #pad.seated { display: none !important; } }
 footer { font-size: 13px; color: #a9bac2; }
 footer a { color: #cfe3ee; }
-
-/* The place itself, showing faintly behind its button in the menu. */
-#card.places button.has-map { position: relative; overflow: hidden; isolation: isolate; }
-#card.places button.has-map > * { position: relative; }
-.place-map { position: absolute !important; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; opacity: 0.35; image-rendering: pixelated; transition: opacity 0.15s; }
-#card.places button.has-map:hover .place-map { opacity: 0.7; }
-#card.places button.has-map:focus-visible .place-map { opacity: 0.55; }
-#card.places button.has-map .title, #card.places button.has-map .example, #card.places button.has-map small { text-shadow: 0 1px 3px #000c, 0 0 2px #000c; }
 
 /* While playing, the game fills the window and everything else floats on top of it: the list as a sticky note, what's asked at the top, messages at the bottom. */
 #guide-box {
@@ -588,40 +500,8 @@ body.menu #title-row { display: flex; }
 .flag-nb { background:
   linear-gradient(#0000 43%, #00205b 43% 57%, #0000 57%), linear-gradient(90deg, #0000 31%, #00205b 31% 41%, #0000 41%),
   linear-gradient(#0000 35%, #fff 35% 65%, #0000 65%), linear-gradient(90deg, #0000 26%, #fff 26% 46%, #0000 46%), #ba0c2f; }
-.demo-notice .early-notice { display: block; margin-top: 4px; }
 
 /* Sátnegirji, the word book (src/wordbook.js): its button in the menu, its page, and what a round brought to it. */
-#card.places button.wordbook-open { width: 100%; flex-direction: row; justify-content: flex-start; gap: 14px; margin-bottom: 10px; padding: 8px 16px; background: #7a2e1f; border-color: #c8102e; }
-#card.places button.wordbook-open:hover { background: #93392a; }
-#card.places .wordbook-open .book-icon { font-size: 34px; line-height: 1; }
-#card.places .wordbook-open .wb-text { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
-#card.places .wordbook-open small { font-weight: 400; color: #ffe9a8; }
-#card.places .wordbook-open .new-badge { margin-left: auto; white-space: nowrap; padding: 3px 10px; border-radius: 99px; color: #14213d; background: var(--sami-yellow); font-size: 14px; }
-.wb { width: 100%; }
-.wb-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.wb-head h2 { margin: 0; font-size: 26px; }
-.wb-head .sub { color: #c9d6ee; }
-.wb-bar { flex: 1 1 200px; height: 14px; border-radius: 99px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
-.wb-bar i { display: block; height: 100%; background: linear-gradient(90deg, #5cc26e, #ffc61e); }
-.wb-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
-#card.places .wb-tabs button { flex-direction: row; padding: 6px 12px; font-weight: 400; }
-#card.places .wb-tabs button[aria-pressed=true] { color: #14213d; background: var(--sami-yellow); border-color: var(--sami-yellow); font-weight: 700; }
-.wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px; }
-#card.places .wb-grid button { position: relative; min-height: 150px; justify-content: flex-start; padding: 8px 4px 6px; }
-#card.places .wb-grid canvas { height: 64px; max-width: 96px; object-fit: contain; }
-#card.places .wb-grid .se { font-size: 18px; overflow-wrap: anywhere; }
-#card.places .wb-grid .tr { font-weight: 400; color: #c9d6ee; font-size: 14px; }
-#card.places .wb-grid .stars { color: var(--sami-yellow); letter-spacing: 2px; min-height: 18px; }
-#card.places .wb-grid .stars .off { color: rgba(255, 255, 255, 0.2); }
-#card.places .wb-grid .say { position: absolute; top: 4px; right: 6px; font-size: 16px; opacity: 0.85; }
-#card.places .wb-grid button.unfound { background: rgba(8, 20, 50, 0.5); border-style: dashed; cursor: default; color: #7f8fb0; }
-#card.places .wb-grid button.unfound:hover { background: rgba(8, 20, 50, 0.5); }
-#card.places .wb-grid button.unfound canvas { filter: brightness(0) opacity(0.35); }
-#card.places .wb-grid button.unfound .se { letter-spacing: 3px; }
-#card.places .wb-grid button.more { justify-content: center; cursor: pointer; }
-#card.places .wb-grid button.fresh { outline: 3px solid var(--sami-yellow); }
-#card.places .wb-grid button.fresh::after { content: attr(data-fresh); position: absolute; top: -8px; left: -6px; padding: 1px 6px; border-radius: 6px; background: #c8102e; color: #fff; font-size: 11px; }
-.wb-legend { margin-top: 12px; font-size: 14px; color: #c9d6ee; }
 .wb-new { margin: 12px 0 4px; padding: 10px 12px; border: 2px dashed var(--sami-yellow); border-radius: 10px; }
 #results .wb-new h3 { margin: 0 0 8px; font-size: 16px; color: inherit; }
 .wb-new .chips { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -671,48 +551,6 @@ body:has(#book-party) #card { visibility: hidden; }
   #book-party .page { min-width: 0; padding: 10px 18px 8px; }
   #book-party canvas { height: 56px; }
   #book-party .se { font-size: 22px; }
-}
-
-/* ---------- The facelift: the menu ---------- */
-#card.places { border-radius: 18px; padding: 22px 16px 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
-#card.places .demo-notice { border-radius: 10px; font-size: 13px; }
-#card.places .who { gap: 12px; padding: 8px 10px; margin-bottom: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.08); }
-#card.places .who canvas { width: 40px; height: 66px; }
-#card.places .who-text { display: flex; flex-direction: column; line-height: 1.1; }
-#card.places .who-text small { font-size: 13px; font-weight: 400; color: #c9d6ee; }
-#card.places .who-text b { font-size: 22px; }
-#card.places .who #change-player { flex-direction: row; gap: 6px; padding: 8px 16px; border: 0; border-radius: 99px; font-weight: 600; background: rgba(255, 255, 255, 0.12); }
-#card.places .who #change-player:hover { background: rgba(255, 255, 255, 0.2); }
-.toggles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin-bottom: 12px; }
-#card.places .toggle { gap: 6px; padding: 12px 6px 10px; border: 2px solid rgba(255, 255, 255, 0.12); border-radius: 16px; background: rgba(8, 20, 50, 0.35); }
-#card.places .toggle:hover { background: rgba(8, 20, 50, 0.55); }
-#card.places .toggle .pic { font-size: 34px; line-height: 1; filter: grayscale(1) opacity(0.45); transition: filter 0.2s; }
-#card.places .toggle[aria-checked=true] .pic { filter: none; }
-#card.places .toggle .label { font-size: 15px; }
-#card.places .toggle .track { position: relative; width: 64px; height: 34px; border-radius: 99px; background: #6b7690; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3); transition: background 0.2s; }
-#card.places .toggle .knob { position: absolute; top: 3px; left: 3px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: #6b7690; background: #fff;
-  font-size: 16px; font-weight: 900; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35); transition: transform 0.2s cubic-bezier(0.3, 1.5, 0.6, 1); }
-#card.places .toggle[aria-checked=true] .track { background: #2e9e4a; }
-#card.places .toggle[aria-checked=true] .knob { transform: translateX(30px); color: #2e9e4a; }
-#card.places .toggle .state { font-size: 12px; font-weight: 600; color: #c9d6ee; }
-#card.places .mode-hint { margin: -4px 0 12px; }
-.quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
-.quick:has(> :only-child) { grid-template-columns: 1fr; }
-#card.places .quick button.continue, #card.places .quick button.wordbook-open { margin-bottom: 0; min-height: 72px; border-radius: 16px; }
-.menu-section { border-width: 0; border-radius: 16px; padding: 0 12px 12px; box-shadow: inset 0 0 0 3px var(--frame); }
-.menu-section h3 { margin: 0 -12px 12px; border-radius: 13px 13px 0 0; }
-#card.places .menu-grid button { border: 0; border-radius: 14px; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35); transition: transform 0.12s; }
-#card.places .menu-grid button:not(.closed):hover { transform: translateY(-3px); }
-@media (prefers-reduced-motion: reduce) {
-  #card.places .toggle .knob, #card.places .menu-grid button { transition: none; }
-}
-@media (max-width: 520px) {
-  .toggles { gap: 6px; }
-  #card.places .toggle { padding: 10px 4px 8px; }
-  #card.places .toggle .pic { font-size: 28px; }
-  #card.places .toggle .label { font-size: 13px; }
-  .quick { grid-template-columns: 1fr; }
-  #card.places .who canvas { width: 30px; height: 50px; }
 }
 
 /* ---------- The facelift: in a round ---------- */
@@ -1069,29 +907,9 @@ body.touch-ui #results .panel > .buttons { flex: none; margin-top: 10px; }
 
 /* Which Sámi: a big choice of two in the main menu, above the switches. The flags beside the title are the help's language. */
 .title-picks { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
-#card.places .sami-card { margin-bottom: 10px; padding: 12px; border: 2px solid rgba(255, 255, 255, 0.12); border-radius: 16px; background: rgba(8, 20, 50, 0.35); }
-#card.places .sami-card h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 17px; }
-#card.places .sami-card h3 .pic { font-size: 26px; line-height: 1; }
-#card.places .sami-card .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-#card.places .sami-card .opt { gap: 4px; padding: 14px 12px; border: 2px solid rgba(255, 255, 255, 0.25); border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
-#card.places .sami-card .opt b { font-size: 22px; }
-#card.places .sami-card .opt small { font-size: 13px; font-weight: 400; color: #c9d6ee; }
-#card.places .sami-card .opt .tag { margin-top: 2px; padding: 2px 9px; border-radius: 99px; font-size: 12px; background: #c23a2b; color: #fff; }
-#card.places .sami-card .opt .chosen { margin-top: 2px; font-size: 12px; }
-#card.places .sami-card .opt[aria-pressed=true] { color: #13305e; background: var(--sami-yellow); border-color: var(--sami-yellow); cursor: default; }
-#card.places .sami-card .opt[aria-pressed=true] small { color: #3d4a66; }
-#card.places .sami-card .opt:not([aria-pressed=true]):hover { background: #164a9e; }
 @media (max-width: 520px) {
-  #card.places .sami-card .opts { gap: 6px; }
-  #card.places .sami-card .opt { padding: 10px 6px; }
-  #card.places .sami-card .opt b { font-size: 17px; }
-  #card.places .sami-card .opt small { font-size: 11px; }
 }
 @media (max-height: 420px) {
-  #card.places .sami-card { padding: 8px 10px; }
-  #card.places .sami-card h3 { margin-bottom: 6px; font-size: 15px; }
-  #card.places .sami-card .opt { padding: 8px 10px; }
-  #card.places .sami-card .opt b { font-size: 18px; }
 }
 
 /* On a phone lying sideways, the character maker is taller than the screen: Valmis stays in sight at the bottom while the choices scroll. */

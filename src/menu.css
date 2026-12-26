@@ -1,0 +1,223 @@
+/* The menus: the main menu, the level pages, the settings and the word book. The places are the pictures, taken in the game
+   (art/menu); everything else keeps quiet around them, in the forest's dark green. */
+:root {
+  --forest: #10271f;
+  --night: #0b2119;
+  --panel: rgba(11, 33, 25, 0.9);
+  --leaf: #1a4032;
+  --leaf-hover: #245643;
+  --edge: #37664f;
+  --text: #eef4ea;
+  --soft: #c9dccb;
+}
+html:has(body.menu) { background: var(--forest); }
+body.menu { color: var(--text); font-family: Ubuntu, system-ui, "Noto Sans", "DejaVu Sans", sans-serif; }
+body.menu::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--forest) url("../art/menu/tausta.webp") center / cover; }
+body.menu main { max-width: 1180px; padding: 20px 24px 12px; }
+body.menu main:has(#card:not(.places)) { max-width: 760px; }
+body.menu #prompt { min-height: 0; }
+body.menu #card.greeting { padding: 16px 18px; border-radius: 18px; background: var(--panel); }
+body.menu footer { color: var(--soft); }
+body.menu footer a { color: var(--text); }
+body.menu #gl-panel { display: none; } /* its switches are on the settings page */
+/* These pages have a heading of their own; what's asked is still read out by a screen reader. */
+body.menu:has(#card.places) #title-row { display: none; }
+body.menu:has(#card.places) #prompt { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
+
+.menu-icon { flex: none; width: 1.4em; height: 1.4em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#card.places { display: flex; flex-direction: column; align-items: stretch; gap: 18px; min-height: 0; padding: 0; border-radius: 0; background: none; }
+:where(#card.places) button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+#card.places h2, #card.places h3 { margin: 0; line-height: 1.15; }
+#card.places button:focus-visible { outline: 4px solid var(--sami-yellow); outline-offset: 3px; }
+
+.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; border-radius: 12px; font-weight: 700; white-space: nowrap; background: var(--panel); transition: background 0.15s; }
+.chip:hover { background: var(--leaf-hover); }
+.chip em { font-style: normal; color: var(--sami-yellow); font-variant-numeric: tabular-nums; }
+.chip .new-badge { padding: 2px 9px; border-radius: 99px; color: #1c1a08; background: var(--sami-yellow); font-size: 14px; }
+#menu-back { padding-left: 10px; }
+
+/* The main menu: it fills the window, and the pictures take what's left. */
+.menu-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; }
+.who { display: flex; align-items: center; gap: 12px; }
+#card .who canvas { width: 42px; height: 70px; }
+.who h2 { font-size: 27px; }
+#change-player { padding: 4px 0; font-size: 15px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
+#change-player:hover { color: #fff; }
+.menu-picks { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.flags { display: flex; gap: 2px; }
+.flags .flag { width: 44px; height: 44px; padding: 9px 4px; border: 0; background-clip: content-box; background-origin: content-box; border-radius: 10px; opacity: 0.5; cursor: pointer; }
+.flags .flag[aria-pressed=true] { opacity: 1; border-radius: 0; box-shadow: inset 0 -3px 0 var(--sami-yellow); }
+.flags .flag:hover { opacity: 1; }
+
+.menu-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.main-menu .menu-tiles:has(:nth-child(3)) { grid-template-columns: 1.3fr 1fr 1fr; }
+.main-menu .menu-tiles:not(:has(:nth-child(3))) { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.tile { position: relative; display: block; min-width: 0; padding: 0; overflow: hidden; border-radius: 18px; text-align: left; background: var(--panel); }
+.tile .place { display: block; width: 100%; object-fit: cover; transition: transform 0.35s ease-out; }
+.tile:hover .place { transform: scale(1.03); }
+.tile .title { display: block; font-size: 21px; font-weight: 700; line-height: 1.2; }
+.tile small { display: block; font-size: 16px; color: #d5e4d6; }
+.main-menu .tile { height: 100%; }
+.main-menu .tile .place { position: absolute; inset: 0; height: 100%; }
+.main-menu .place-forest .place { object-position: 40% 50%; }
+.main-menu .place-classroom .place { object-position: 62% 50%; }
+.main-menu .menu-tiles:not(:has(:nth-child(2))) .tile .place { object-position: 50% 25%; }
+.main-menu .tile .tile-text { position: absolute; inset: auto 0 0; padding: 64px 20px 16px; background: linear-gradient(rgba(6, 22, 15, 0), rgba(6, 22, 15, 0.92) 62%); }
+.main-menu .tile .title { font-size: 28px; }
+
+.menu-low { display: flex; flex-wrap: wrap; gap: 12px; }
+.continue { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 12px; padding: 8px 20px 8px 14px; border-radius: 14px; text-align: left; line-height: 1.2; }
+.menu-low .continue { color: #1c1a08; background: var(--sami-yellow); }
+.menu-low .continue:hover { background: #ffd93d; }
+#card .continue canvas { grid-row: span 2; width: 44px; height: 40px; object-fit: contain; }
+.continue .title { align-self: end; font-size: 18px; font-weight: 700; }
+.continue small { align-self: start; font-size: 14px; }
+.soon { flex: 1 1 420px; display: flex; align-items: center; flex-wrap: wrap; gap: 0 20px; padding: 6px 18px; border-radius: 14px; background: var(--panel); }
+.soon > span { font-size: 15px; color: var(--soft); }
+.soon button { min-height: 44px; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; }
+.soon button:hover { color: var(--sami-yellow); }
+.soon button:disabled { color: var(--soft); text-decoration: none; cursor: default; }
+.soon button small { margin-left: 6px; font-size: 14px; }
+.demo-notice { margin: 0; font-size: 14px; line-height: 1.35; color: var(--soft); }
+@media (min-width: 700px) {
+  body.menu main:has(.main-menu) { min-height: 100vh; min-height: 100dvh; }
+  .main-menu { flex: 1; }
+  .main-menu .menu-tiles { flex: 1; min-height: 190px; max-height: 600px; }
+}
+
+/* The pages under it: levels and tasks with the picture on top, and their words and best times below. */
+.menu-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; }
+.menu-head h2, .wb-head h2 { font-size: 30px; }
+.menu-section { display: grid; gap: 12px; }
+.menu-section h3 { font-size: 20px; }
+.levels { align-items: stretch; }
+.levels.single { grid-template-columns: minmax(0, 520px); }
+.levels .tile { display: flex; flex-direction: column; }
+.levels .tile .place { height: clamp(180px, 34vh, 340px); }
+#card .levels .tile > canvas { position: absolute; top: 12px; left: 12px; width: 64px; height: 64px; padding: 7px; border-radius: 14px; object-fit: contain; background: #fbf7ec; }
+.levels .tile-text { position: relative; flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 14px 18px 16px; background: var(--night); }
+.levels .example { font-size: 18px; color: var(--sami-yellow); }
+.levels .best-list { margin-top: 10px; }
+.levels .best-list li.none { text-align: left; color: var(--soft); opacity: 1; }
+.speech-switches { display: flex; flex-wrap: wrap; gap: 10px; }
+.speech-switch { min-height: 44px; padding: 8px 16px; border-radius: 12px; }
+.places .speech-switch { background: var(--panel); }
+.places .speech-switch[aria-pressed=true] { color: #1c1a08; background: var(--sami-yellow); }
+
+/* The settings, in one column of plain panels. */
+#card.settings { width: 100%; max-width: 760px; margin: 0 auto; }
+.settings .menu-section, .sami-card { padding: 18px 20px 20px; border-radius: 18px; background: var(--panel); }
+.sami-card .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.sami-card .opt { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 14px 16px; border-radius: 14px; text-align: left; background: var(--leaf); }
+.sami-card .opt:hover { background: var(--leaf-hover); }
+.sami-card .opt[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--sami-yellow); }
+.sami-card .opt b { font-size: 20px; }
+.sami-card .opt small { color: var(--soft); }
+.sami-card .chosen, .sami-card .tag { font-size: 14px; font-weight: 700; color: var(--sami-yellow); }
+.places .toggles { display: grid; gap: 2px; }
+.places .toggle { display: grid; grid-template-columns: 34px 1fr auto 60px; align-items: center; gap: 10px; width: 100%; min-height: 54px; padding: 6px 4px; border-radius: 10px; text-align: left; }
+.places .toggle:hover { background: var(--leaf); }
+.places .toggle .pic { display: grid; font-size: 20px; color: var(--soft); }
+.places .toggle .label { font-weight: 700; }
+.places .toggle .state { order: 3; font-size: 15px; color: var(--soft); }
+.places .toggle .track { order: 4; position: relative; width: 60px; height: 32px; border-radius: 99px; background: #587466; transition: background 0.2s; }
+.places .toggle .knob { position: absolute; top: 3px; left: 3px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: #587466; background: #fff; font-size: 15px; font-weight: 900; transition: transform 0.2s; }
+.places .toggle[aria-checked=true] .track { background: var(--sami-yellow); }
+.places .toggle[aria-checked=true] .knob { transform: translateX(28px); color: #1c1a08; }
+.mode-hint { margin: 0; font-size: 15px; color: var(--soft); }
+.places .segments { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.places .segments span { flex: 0 0 100%; font-size: 15px; color: var(--soft); }
+.places .segments button { min-height: 44px; padding: 8px 18px; border-radius: 12px; font-weight: 700; background: var(--leaf); }
+.places .segments button:hover { background: var(--leaf-hover); }
+.places .segments button[aria-pressed=true] { color: #1c1a08; background: var(--sami-yellow); }
+.about-demo p { margin: 0; font-size: 16px; color: var(--soft); }
+
+/* Sátnegirji, the word book (src/wordbook.js). */
+.wb { width: 100%; padding: 18px 20px 20px; border-radius: 18px; background: var(--panel); }
+.wb-head { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.wb-head .chip { background: var(--leaf); }
+.wb-head .sub { color: var(--soft); }
+.wb-bar { flex: 1 1 200px; height: 12px; border-radius: 99px; background: var(--leaf); overflow: hidden; }
+.wb-bar i { display: block; height: 100%; background: var(--sami-yellow); }
+.wb-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px 0; }
+.wb-tabs button { min-height: 44px; padding: 6px 14px; border-radius: 12px; background: var(--leaf); }
+.wb-tabs button:hover { background: var(--leaf-hover); }
+.wb-tabs button[aria-pressed=true] { color: #1c1a08; background: var(--sami-yellow); font-weight: 700; }
+.wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; }
+.wb-grid button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 156px; padding: 14px 6px 8px; border-radius: 14px; background: var(--leaf); }
+.wb-grid button:not(:disabled):hover { background: var(--leaf-hover); }
+#card .wb-grid canvas { height: 64px; max-width: 100px; object-fit: contain; }
+.wb-grid .se { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.wb-grid .tr { font-size: 15px; color: var(--soft); }
+.wb-grid .stars { min-height: 18px; color: var(--sami-yellow); letter-spacing: 2px; }
+.wb-grid .stars .off { color: rgba(255, 255, 255, 0.2); }
+.wb-grid .say { position: absolute; top: 4px; right: 6px; font-size: 15px; opacity: 0.8; }
+.wb-grid button.unfound { background: rgba(26, 64, 50, 0.45); cursor: default; }
+#card .wb-grid button.unfound canvas { filter: brightness(0) opacity(0.4); }
+.wb-grid button.unfound .se { letter-spacing: 3px; color: var(--soft); }
+.wb-grid button.more { grid-column: 1 / -1; justify-content: center; min-height: 56px; padding: 10px; cursor: pointer; }
+.wb-grid button.more .tr { font-size: 16px; color: var(--text); }
+.wb-grid button.fresh { box-shadow: inset 0 0 0 3px var(--sami-yellow); }
+.wb-grid button.fresh::after { content: attr(data-fresh); position: absolute; top: 0; left: 0; padding: 2px 9px; border-radius: 14px 0 10px 0; color: #1c1a08; background: var(--sami-yellow); font-size: 12px; font-weight: 700; }
+.wb-legend { margin: 14px 0 0; font-size: 15px; color: var(--soft); }
+
+@media (max-width: 699px) {
+  body.menu main { padding: 14px 14px 12px; }
+  #card.places { gap: 14px; }
+  .menu-picks { gap: 8px; }
+  .chip { padding: 8px 12px; font-size: 16px; }
+  .menu-tiles, .main-menu .menu-tiles:has(:nth-child(3)) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .main-menu .tile { height: 168px; }
+  .main-menu .tile .title { font-size: 24px; }
+  .menu-low .continue { flex: 1 1 100%; }
+  /* Levels as rows, with the picture beside its words. */
+  .levels .tile { flex-direction: row; min-height: 124px; }
+  .levels .tile .place { position: absolute; width: 124px; height: 100%; }
+  .levels .tile:hover .place { transform: none; }
+  .levels .tile-text { margin-left: 124px; padding: 12px 14px; justify-content: center; }
+  #card .levels .tile > canvas { z-index: 1; top: 8px; left: 8px; width: 52px; height: 52px; }
+  .menu-head h2, .wb-head h2 { font-size: 25px; }
+  .settings .menu-section, .sami-card, .wb { padding: 14px; }
+}
+@media (max-width: 420px) {
+  .sami-card .opts { grid-template-columns: 1fr; }
+  .wb-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+}
+@media (min-width: 700px) and (max-height: 500px) { /* a phone lying sideways: the whole menu without scrolling */
+  body.menu main { padding: 10px 16px 8px; gap: 6px; }
+  #card.places { gap: 10px; }
+  .menu-bar { flex-wrap: nowrap; gap: 12px; }
+  .menu-picks { flex-wrap: nowrap; gap: 6px; }
+  #card .who canvas { width: 26px; height: 43px; }
+  .who { gap: 8px; min-width: 0; }
+  .who h2 { font-size: 19px; }
+  #change-player { padding: 2px 0; font-size: 14px; white-space: nowrap; }
+  .chip { min-height: 40px; padding: 6px 11px; font-size: 14px; }
+  .flags .flag { width: 36px; height: 40px; padding: 9px 3px; }
+  .main-menu .menu-tiles { min-height: 150px; gap: 12px; }
+  .main-menu .tile .tile-text { padding: 34px 14px 10px; }
+  .main-menu .tile .title { font-size: 21px; }
+  .tile small { font-size: 14px; }
+  .continue { padding: 4px 14px 4px 10px; }
+  #card .continue canvas { width: 34px; height: 30px; }
+  .continue .title { font-size: 15px; }
+  .soon { flex-basis: 300px; padding: 0 14px; font-size: 15px; }
+  .demo-notice { font-size: 12px; }
+  body.menu #prompt { min-height: 0; }
+body.menu #card.greeting { padding: 16px 18px; border-radius: 18px; background: var(--panel); }
+body.menu footer { font-size: 11px; }
+  .levels .tile .place { height: 110px; }
+  #card .levels .tile > canvas { top: 8px; left: 8px; width: 48px; height: 48px; }
+  .levels .tile-text { padding: 10px 14px 12px; }
+  .menu-head h2, .wb-head h2 { font-size: 22px; }
+}
+@media (min-width: 700px) and (max-height: 340px) { /* and with the browser's own bars in the way */
+  body.menu main { padding: 8px 16px 4px; gap: 4px; }
+  #card.main-menu { gap: 8px; }
+  .main-menu .menu-tiles { min-height: 88px; }
+  .levels .tile .place { height: 84px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile .place, .places .toggle .knob, .places .toggle .track, .chip { transition: none; }
+  .tile:hover .place { transform: none; }
+}

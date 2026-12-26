@@ -208,7 +208,14 @@ const TEXT_NB = {
   demoNotice: "Dette er bare en teknologidemo. Funksjoner og spillbarhet kan fortsatt endre seg mye før en eventuell ferdig versjon. Ingen av oversettelsene er kontrollert, og de er laget automatisk.",
   earlyNotice: "Den norske versjonen er i tidlig utvikling. Foreløpig er skogen, matbutikken og skolen oversatt. De andre stedene kommer senere.",
   best: "Beste:",
-  back: "← Tilbake",
+  demoShort: "Teknisk demo. Oversettelsene er laget maskinelt og er ikke kontrollert.",
+  settings: "Innstillinger",
+  playing: "Spillet",
+  helpLanguage: "Språk i hjelpetekstene",
+  aboutDemo: "Om demoen",
+  unfinished: "Uferdige steder",
+  findAnimals: "Finn dyrene",
+  back: "Tilbake",
   chooseLevel: "velg nivå",
   chooseActivity: "velg oppgave",
   level: "Nivå",
@@ -222,7 +229,7 @@ const TEXT_NB = {
     basket: "Ta en kurv", till: "Gå til kassa", wait: "Vent på tur", basketDown: "Sett kurven på disken", basketCloser: "Sett kurven på disken",
     belt: "Legg den på båndet", full: "Båndet er fullt", pay: "Betal", bag: "Ta en pose", door: "Gå til døra",
   },
-  sections: { "Pelattava demo": "Spillbar demo", "Numerot ja luvut": "Sifre og tall" },
+  sections: { "Numerot ja luvut": "Sifre og tall" },
   choices: {
     Hahmo: "Figur", Poika: "Gutt", Tyttö: "Jente", Hiusväri: "Hårfarge", Hiukset: "Hår", Silmät: "Øyne",
     Platina: "Platina", Vaalea: "Lys", Punainen: "Rød", Ruskea: "Brun", Tumma: "Mørk", Musta: "Svart", Harmaa: "Grå",
@@ -277,7 +284,7 @@ const PAGE_NB = {
   "camp-pack": ["Sekk"],
   "camp-drop": ["Legg ned"],
   "credits-line": ["Ord: GiellaLT / Divvun / Giellatekno (CC BY 4.0). Bøyningsformer: lang-sme (GPL-3.0). Tale: Divvun / Giellatekno."],
-  "about-link": ["Om spillet (på finsk)"],
+  "about-link": ["Om spillet"],
   "credits-link": ["Skapere og lisenser"],
   "feedback-link": ["Gi tilbakemelding"],
   "change-outfit": ["Endre figur"],
@@ -330,12 +337,22 @@ function pageInLanguage() {
   feedbackLink();
   const holder = document.getElementById("lang-switch");
   if (!holder) return;
+  languageButtons(holder);
+}
+
+// A button for each language of the help: a flag, or in the settings its name.
+function languageButtons(holder, named = false) {
+  holder.setAttribute("role", "group");
   holder.setAttribute("aria-label", LANG === "nb" ? "Språk" : "Kieli");
   for (const { id, name } of LANGS) {
     const button = document.createElement("button");
-    button.className = `flag flag-${id}`;
-    button.title = name;
-    button.setAttribute("aria-label", name);
+    if (named) button.textContent = name;
+    else {
+      button.className = `flag flag-${id}`;
+      button.title = name;
+      button.setAttribute("aria-label", name);
+    }
+    button.lang = id;
     button.setAttribute("aria-pressed", String(id === LANG));
     button.addEventListener("click", () => id !== LANG && setLanguage(id));
     holder.append(button);

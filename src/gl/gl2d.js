@@ -68,6 +68,7 @@
     constructor(gl, mostLayers) {
       this.gl = gl;
       this.copyOnGrow = !/adreno/i.test(gpuName(gl));
+      this.drawnIn = /powervr/i.test(gpuName(gl)); // see put()
       this.mostLayers = mostLayers;
       this.layers = 0;
       this.texture = null;
@@ -114,8 +115,40 @@
       if (!this.white) {
         this.white = this.place(4, 4);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); // WebGL refuses it for plain bytes, as after another upload
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, this.white.x, this.white.y, this.white.layer, 4, 4, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(64).fill(255));
+        this.put(this.white, 4, 4, new Uint8Array(64).fill(255));
       }
+    }
+
+    // Puts a picture's pixels where place() made room, in the texture bound now.
+    // On a PowerVR GPU (Motorola moto g73, BXM-8-256) sending pixels into the atlas after something was drawn from it spoiled all that
+    // was already there: the ground and trees turned to coloured noise in most rounds, and waiting with finish() didn't help
+    // (2026-12-26). There each picture goes to a small texture of its own first, and the GPU draws it into the atlas from that.
+    put(at, w, h, pixels) {
+      const gl = this.gl;
+      if (!this.drawnIn) {
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, at.x, at.y, at.layer, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return;
+      }
+      const atlas = gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY), bound = gl.getParameter(gl.TEXTURE_BINDING_2D);
+      const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+      const cut = gl.isEnabled(gl.SCISSOR_TEST);
+      const small = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, small);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      this.from ??= gl.createFramebuffer();
+      this.to ??= gl.createFramebuffer();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.from);
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.to);
+      gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, atlas, 0, at.layer);
+      if (cut) gl.disable(gl.SCISSOR_TEST);
+      gl.blitFramebuffer(0, 0, w, h, at.x, at.y, at.x + w, at.y + h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      if (cut) gl.enable(gl.SCISSOR_TEST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+      gl.bindTexture(gl.TEXTURE_2D, bound);
+      gl.deleteTexture(small);
     }
 
     // A shelf packer: rows of similar height, each page filled top to bottom.
@@ -156,7 +189,7 @@
       this.white = this.place(4, 4);
       this.gl.bindTexture(this.gl.TEXTURE_2D_ARRAY, this.texture);
       this.gl.pixelStorei(this.gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); // as above: not for plain bytes
-      this.gl.texSubImage3D(this.gl.TEXTURE_2D_ARRAY, 0, this.white.x, this.white.y, this.white.layer, 4, 4, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, new Uint8Array(64).fill(255));
+      this.put(this.white, 4, 4, new Uint8Array(64).fill(255));
       return this.place(w, h);
     }
 
@@ -166,27 +199,9 @@
       const t = this.trimCanvas, g = t.getContext("2d");
       if (t.width < w || t.height < h) { t.width = Math.max(t.width, w); t.height = Math.max(t.height, h); }
       g.clearRect(0, 0, w, h);
-      // An animal's picture is cut from its sheet again here, by the CPU: taken from its GPU canvas, each one waited ~10 ms for the
-      // GPU on a OnePlus Nord N10, and a forest round's first steps need some 75 of them (2026-12-03).
-      const unpacked = source.redraw && !x && !y && w === source.width && h === source.height && unpackedSheets.get(source.sprite);
-      if (unpacked) source.redraw(g, unpacked);
-      else g.drawImage(source, x, y, w, h, 0, 0, w, h);
+      g.drawImage(source, x, y, w, h, 0, 0, w, h);
       this.trimRead = g.getImageData(0, 0, w, h); // kept for upload(), so that it's read only once
-      const data = this.trimRead.data;
-      let x0 = w, y0 = h, x1 = -1, y1 = -1;
-      for (let row = 0; row < h; row++) {
-        const base = row * w * 4;
-        for (let col = 0; col < w; col++) {
-          if (data[base + col * 4 + 3]) {
-            if (col < x0) x0 = col;
-            if (col > x1) x1 = col;
-            if (row < y0) y0 = row;
-            y1 = row;
-          }
-        }
-      }
-      if (x1 < 0) return null;
-      return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      return opaqueBox(this.trimRead);
     }
 
     upload(source, sx, sy, sw, sh, at, fromScratch) {
@@ -207,13 +222,13 @@
             const at = ((sy + row) * from.width + sx) * 4;
             piece.data.set(from.data.subarray(at, at + sw * 4), row * sw * 4);
           }
-          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, at.x, at.y, at.layer, sw, sh, 1, gl.RGBA, gl.UNSIGNED_BYTE, piece);
+          this.put(at, sw, sh, piece);
           this.uploads++;
           return;
         }
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, at.x, at.y, at.layer, sw, sh, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.scratch);
+        this.put(at, sw, sh, this.scratch);
       } else {
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, at.x, at.y, at.layer, sw, sh, 1, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        this.put(at, sw, sh, source);
       }
       this.uploads++;
     }
@@ -781,6 +796,7 @@
 
     // Where a picture, or a piece of it, is on the atlas, packing it there the first time.
     entryFor(source, sx, sy, sw, sh) {
+      if (source.live) return source.entry(sx, sy); // the player's character, drawn by src/gl/live.js
       const w = source.naturalWidth || source.width, h = source.naturalHeight || source.height;
       if (!w || !h || (source instanceof HTMLImageElement && !source.complete)) return null;
       let record = this.entries.get(source);
@@ -820,14 +836,16 @@
       if (w <= WHOLE_MOST && h <= WHOLE_MOST) {
         if (record.whole === undefined) {
           // The game's own pictures are mostly empty canvas round a person or a thing: only what shows is packed.
-          const made = source instanceof HTMLCanvasElement && w * h > 64 * 64;
+          // An animal's is cut close already, and was measured while the round loaded (bakedAnimal() in src/world.js): it goes as it is.
+          const known = source.trim, made = !known && source instanceof HTMLCanvasElement && w * h > 64 * 64;
           const box = made ? this.atlas.trimmed(source, 0, 0, w, h) : { x: 0, y: 0, w, h };
           if (!box) { record.whole = null; return null; }
           const at = this.atlas.room(box.w, box.h, emptied);
           if (record.generation !== this.atlas.generation) return this.entryFor(source, sx, sy, sw, sh);
           if (!at) { record.whole = null; return null; }
           this.atlas.upload(source, box.x, box.y, box.w, box.h, at, made);
-          record.whole = { tex: this.atlasRef, layer: at.layer, ax: at.x, ay: at.y, sx: box.x, sy: box.y, w: box.w, h: box.h };
+          record.whole = known ? { tex: this.atlasRef, layer: at.layer, ax: at.x + known.x, ay: at.y + known.y, sx: known.x, sy: known.y, w: known.w, h: known.h }
+            : { tex: this.atlasRef, layer: at.layer, ax: at.x, ay: at.y, sx: box.x, sy: box.y, w: box.w, h: box.h };
         }
         return record.whole;
       }
