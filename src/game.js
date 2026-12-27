@@ -451,7 +451,7 @@ const LESSON_HAND_ROW = 104, LESSON_SIT_ROW = 105;
 // a shallow brush along something is run past.
 const SLIDE = { ms: 340, lookAhead: 1.1, contact: 0.3, headOn: 0.35, freeAhead: 0.8, restMs: 380 };
 const RUN = { speed: 1.8, animation: 1.7, cloth: 1.9 };
-const JUMP = { ms: 520, height: 14, clears: 6 }; // height is half the character; above clears, low things pass under
+const JUMP = { ms: 520, height: 14, clears: 6, setOffMs: 80 }; // height is half the character; above clears, low things pass under; a direction pressed within setOffMs of a jump from standing still counts
 const dusty = () => placeName === "forest" || placeName === "camp"; // puffs of dust are for outdoors in the forest, not town or indoors
 const DUST = { path: "240, 228, 196", ground: "214, 208, 164" }; // pale, to show on both; none on the bridge, in town or indoors
 const LINE_FADE = 0.07; // seconds a line takes to fade when something new is said over it
@@ -1006,6 +1006,7 @@ function enterTheme(chosenTheme, { guide = true } = {}) {
   } catch {
     // Private windows may refuse; the menu then just offers no shortcut.
   }
+  forgetOldLines();
   prepareLines(answerLines());
   enterPlace(theme.place);
   setPadForTheme();
@@ -1035,12 +1036,12 @@ async function prepareRound(run, guide) {
   if (theme.lesson) setupLesson();
   else lesson = null;
   showPrompt();
-  // As the guide did when it came after all this: the round waits for OK, and the start card's announcement with it.
+  // The round waits for OK.
   paused = true;
   announcement++;
   document.getElementById("announce")?.remove();
   // What is still being made ready: the ambience's loop and the pictures being fitted to the screen.
-  await Promise.race([Promise.all([ambienceRun?.ready, picturesFitted(), animalsAhead]), new Promise((resolve) => setTimeout(resolve, LOADING_MOST_MS))]);
+  await Promise.race([Promise.all([ambienceRun?.ready, screenReady(() => run === preparing), animalsAhead]), new Promise((resolve) => setTimeout(resolve, LOADING_MOST_MS))]);
   if (settingUp === run) settingUp = 0; // what is still being made now goes on in short slices, as play may begin
   if (run !== preparing) return;
   if (guide) guideReady();
@@ -1370,6 +1371,7 @@ function showPrompt() {
       <span class="target waiting${aim.length > 12 ? " long" : ""}" lang="${SAMI_LANG}" translate="no">${escapeText(aim)}</span></span></span>`;
     promptEl.prepend(questBadge(left > 1 ? null : targets[0], left > 1 ? `${left}×` : undefined));
     promptEl.append(questSlots());
+    fitAim();
     if (shoppingList.length) {
       const list = document.createElement("ol");
       list.className = "shopping";
@@ -1412,7 +1414,15 @@ function lineBuffer(src) {
       .then((data) => (data ? sound.decodeAudioData(data) : null))
       .catch(() => null));
   }
-  return lineBuffers.get(src);
+  const line = lineBuffers.get(src);
+  line.round = lineRound;
+  return line;
+}
+// As a round is set up: lines neither it nor the one before has asked for are let go. Decoded, a second of one takes 0.2 MB.
+let lineRound = 0;
+function forgetOldLines() {
+  lineRound++;
+  for (const [src, line] of lineBuffers) if (line.round < lineRound - 2) lineBuffers.delete(src);
 }
 
 // Decodes a place's lines one at a time, before they're needed, so the first of each doesn't stutter.
@@ -1631,6 +1641,16 @@ function pickLine(lines) {
 
 // The word to find appears big over the world, then moves to its place in the header.
 let announcement = 0;
+// On a phone, a word too long for its place in the top bar is made as small as it takes to fit.
+function fitAim() {
+  const target = promptEl.querySelector(".target");
+  if (!target) return;
+  target.style.fontSize = "";
+  if (!document.body.classList.contains("touch-ui")) return;
+  const room = target.closest(".ask").clientWidth, width = target.getBoundingClientRect().width;
+  if (width > room && room) target.style.fontSize = `${Math.max(11, Math.floor(parseFloat(getComputedStyle(target).fontSize) * room / width * 2) / 2)}px`;
+}
+window.addEventListener("resize", fitAim);
 function announce() {
   announcement++;
   if (theme?.ordered && !audioOnly) return; // the list is there to read, in any order
@@ -1641,8 +1661,9 @@ function announce() {
   target.classList.add("waiting");
   const mine = announcement;
   const land = () => {
-    if (mine !== announcement || !el.isConnected) return;
-    el.remove();
+    if (!el.isConnected) return;
+    el.remove(); // also when the word was found before it landed: it was left over the next one's place until that was asked
+    if (mine !== announcement) return;
     target.classList.remove("waiting");
     target.animate?.([{ transform: "scale(1.25)" }, { transform: "scale(1)" }], { duration: 350 });
   };
@@ -1826,15 +1847,17 @@ function menuPicture(word) {
   // An animal made ahead in tools/make_animals.py is shown as it is in the world, not as the rough shape that stands in for it while
   // it loads: else the wolf, wolverine and lynx would all be the dog, and rye bread, crispbread and toast all plain bread.
   if (!menuPictures.has(key) && (ANIMALS.has(word.sprite) || BORROWED_SHAPES.has(word.sprite)) && word.sprite !== "beana" && window.MAHTTE_ANIMALS?.[word.sprite]) {
-    if (!bakedAnimal(word.sprite, 0, 0)) return Object.assign(document.createElement("canvas"), { width: 1, height: 1 }); // still loading
+    const sheet = openSheet(word.sprite);
+    if (!sheet) return Object.assign(document.createElement("canvas"), { width: 1, height: 1 }); // still loading
     const [x, y, w, h] = sheetCell(window.MAHTTE_ANIMALS[word.sprite], 0, 0);
     const c = document.createElement("canvas");
     c.width = Math.ceil((w * MENU_DETAIL) / BAKED_DETAIL);
     c.height = Math.ceil((h * MENU_DETAIL) / BAKED_DETAIL);
     const g = c.getContext("2d");
     g.imageSmoothingQuality = "high";
-    g.drawImage(bakedSheets.get(word.sprite), x, y, w, h, 0, 0, c.width, c.height);
+    g.drawImage(sheet, x, y, w, h, 0, 0, c.width, c.height);
     menuPictures.set(key, c);
+    if (!cutQueue.has(word.sprite)) bakedSheets.get(word.sprite).close();
   }
   if (!menuPictures.has(key)) {
     const round = word.number === undefined && MODELS[word.sprite]?.(0, word.colour)[0].kind;
@@ -2351,11 +2374,10 @@ function showChooser() {
   cardEl.querySelector("button[aria-pressed=true]")?.focus();
 }
 
+// What to find is asked in startRound() only, once the round is ready and its guide has been read.
 function showStartCard() {
-  paused = false;
   preview = null;
   showGuideBox(theme?.desks ? TEXT.startClassroom : TEXT.start);
-  announce();
 }
 
 let rightSpeech = null;
@@ -2943,6 +2965,10 @@ function activate(now) {
 // Tapping: the planner uses the same rules as walking, on a grid finer than the tiles, so a
 // trunk or thing reaching into the next tile can't trap a route.
 function blockedAt(x, y, goal, room = MOVE.radius - 0.02) { // standing right against something still counts as free
+  return groundBlocks(x, y, room) || thingBlocks(x, y, goal, room);
+}
+// What belongs to the place itself, and then what has been put there.
+function groundBlocks(x, y, room) {
   if (x < room || y < room || x > WIDTH - room || y > HEIGHT - room) return true;
   const tx = Math.floor(x), ty = Math.floor(y);
   for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
@@ -2954,6 +2980,9 @@ function blockedAt(x, y, goal, room = MOVE.radius - 0.02) { // standing right ag
     const tree = treesNear.get(`${cx},${cy}`);
     if (tree && Math.hypot(x - tree.mx, y - tree.my) < (tree.trunk ?? MOVE.trunk) + room) return true;
   }
+  return false;
+}
+function thingBlocks(x, y, goal, room) {
   if (chairs.some((chair) => Math.hypot(x - chair.x, y - chair.y) < SIT_CHAIR_SIZE + room)) return true;
   if (trolleySolid(x, y, room)) return true;
   if (objects.some((o) => o !== goal && boxed(o) && !FLAT_THINGS.has(o.word.sprite) && pointToBox(x, y, vehicleBox(o)) < room)) return true;
@@ -2990,13 +3019,20 @@ async function spreadOverGridSliced(visit, run) {
     if (run !== preparing) return null;
   }
 }
+let groundKnown = null;
 function* spreading(visit) {
   // Each cell is looked at from up to eight sides, and blockedAt looks through everything placed: its answer is kept, as nothing moves
   // meanwhile. Without it a forest round's check took 2.1 s on a OnePlus Nord N10 (2026-12-03). 0 not asked yet, 1 free, 2 blocked.
   const wide = WIDTH * GRID, high = HEIGHT * GRID, known = new Uint8Array(wide * high);
+  // The place itself is the same every time, but for the store's gate, so that much of the answer is kept between the searches.
+  const shut = placeName === "store" && cart.inside;
+  if (groundKnown?.map !== MAP || groundKnown.shut !== shut) groundKnown = { map: MAP, shut, cells: new Uint8Array(wide * high) };
+  const ground = groundKnown.cells, room = MOVE.radius - 0.02;
+  const look = (at, x, y) => ((ground[at] ||= groundBlocks(x, y, room) ? 2 : 1) === 2 || thingBlocks(x, y, undefined, room) ? 2 : 1);
   const blocked = (cx, cy) => {
     if (cx < 0 || cy < 0 || cx >= wide || cy >= high) return true;
-    return (known[cy * wide + cx] ||= blockedAt((cx + 0.5) / GRID, (cy + 0.5) / GRID) ? 2 : 1) === 2;
+    const at = cy * wide + cx;
+    return (known[at] ||= look(at, (cx + 0.5) / GRID, (cy + 0.5) / GRID)) === 2;
   };
   // Start from every cell in clear reach, as the character may be standing between grid cells.
   const from = new Map();
@@ -3155,8 +3191,11 @@ function routeToPoint(goalX, goalY, closeEnough) {
 
 // A press shorter than one frame still moves a little.
 const keyVector = () => {
-  let ix = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0);
-  let iy = (held.has("down") ? 1 : 0) - (held.has("up") ? 1 : 0);
+  // Of two opposite keys the one pressed last counts: turning round quickly, the new one is often down before the old one is up, and
+  // the two together stopped the character.
+  const order = [...held];
+  let ix = Math.sign(order.indexOf("right") - order.indexOf("left"));
+  let iy = Math.sign(order.indexOf("down") - order.indexOf("up"));
   if (tapped) {
     me.nudge = tapped;
     me.nudgeLeft = MOVE.nudgeMs;
@@ -3554,12 +3593,14 @@ async function blendedLoop(buffer) {
   let total = 0;
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
     const from = buffer.getChannelData(channel), to = loop.getChannelData(channel);
-    for (let i = 0; i < length; i++) {
-      if (i % SAMPLES_A_SLICE === 0) await breathe();
-      let sample = from[skip + i];
-      if (i < blend) sample = sample * Math.sqrt(i / blend) + from[skip + length + i] * Math.sqrt(1 - i / blend);
-      to[i] = sample;
-      total += sample * sample;
+    to.set(from.subarray(skip, skip + length));
+    for (let start = 0; start < length; start += SAMPLES_A_SLICE) {
+      await breathe();
+      const end = Math.min(length, start + SAMPLES_A_SLICE), blended = Math.min(end, blend);
+      for (let i = start; i < blended; i++) to[i] = from[skip + i] * Math.sqrt(i / blend) + from[skip + length + i] * Math.sqrt(1 - i / blend);
+      let sum = 0;
+      for (let i = start; i < end; i++) sum += to[i] * to[i];
+      total += sum;
     }
   }
   const loudness = Math.sqrt(total / (length * buffer.numberOfChannels));
@@ -3795,6 +3836,11 @@ function updateJump(now) {
     stepOn(now, 6);
     playImpact("land");
     collide(); // come down beside a thing, not inside it
+    // The jump went past a bend in the way to where the player tapped, or they tapped elsewhere meanwhile: a new way from here.
+    const chair = me.sitWhenThere;
+    if (me.strayed && me.route.length) me.route = chair ? routeToPoint(chair.x, chair.y, SIT.walkUpTo) : routeToPoint(...me.route.at(-1));
+    me.closest = Infinity;
+    me.stuck = 0;
     return;
   }
   me.height = JUMP.height * 4 * t * (1 - t);
@@ -3829,6 +3875,103 @@ const TILE_UNITS = 16; // a tile in the models' measure
 function hopFrame(o, along) {
   const hop = pacesOf(o)?.hop;
   return hop ? hop[0] + Math.min(hop[1] - 1, Math.floor(along * hop[1])) : 1;
+}
+
+// One with the poses in between too (soft in art/animals/animals.js, from SOFT in tools/make_animals.py) turns round, lowers its head, sets off
+// and stops through them instead of jumping from pose to pose. a.turned is the way it faces, in quarters of a turn, and a.down how far down
+// its head is, 0 to 1. a.walk is a walk on its way: went and all are in the models' measure, all made up of a first step, whole rounds of the
+// walk and the last steps, so that it always starts and ends with the same foot.
+const SOFT = { turnMs: 440, fleeTurnMs: 150, headMs: 420, slowest: 0.5, forRound: 8.45, quickest: 0.5, slowestBig: 1.2 }; // the times are for one whose walk's round is this long, a reindeer's: a mouse is quicker, a moose slower
+const softPace = (o) => Math.min(SOFT.slowestBig, Math.max(SOFT.quickest, pacesOf(o).walk[2] / SOFT.forRound));
+const softOf = (o) => pacesOf(o)?.soft;
+
+// Raises its head and turns it towards where it's going. Returns whether it's ready to go.
+function turnsReady(a, facing, dt, turnMs) {
+  if (a.down > 0) {
+    a.down = Math.max(0, a.down - dt / SOFT.headMs);
+    return false;
+  }
+  return turnTo(a, facing, dt, turnMs);
+}
+
+function turnTo(a, facing, dt, turnMs) {
+  a.turned ??= a.facing;
+  const left = ((facing - a.turned + 6) % 4) - 2, step = dt / turnMs;
+  a.turned = Math.abs(left) <= step ? facing : (a.turned + Math.sign(left) * step + 4) % 4;
+  a.facing = Math.round(a.turned) % 4;
+  return a.turned === facing;
+}
+
+// Standing, it finishes a turn it was in or turns to greet the player, and its head goes down to eat now and then and comes up again.
+function softRest(o, a, dt, now) {
+  const facing = a.greeting ? a.head : a.facing, turned = (a.turned ??= a.facing) === facing;
+  if (!turned && !(a.down > 0)) {
+    turnTo(a, facing, dt, SOFT.turnMs);
+    return;
+  }
+  const down = turned && !a.greeting && headDown(o, now);
+  a.down = Math.max(0, Math.min(1, (a.down ?? 0) + (down ? dt : -dt) / SOFT.headMs));
+}
+
+// Sets off towards a spot. It stops short of it by up to one round of its walk, where the last step comes out right.
+function softSetOff(o, a, { start, stop }, [, , round]) {
+  const dx = a.aim[0] - o.x, dy = a.aim[1] - o.y, away = Math.hypot(dx, dy);
+  const rounds = Math.floor((away * TILE_UNITS - start[2] - stop[2]) / round);
+  if (rounds < 0) return false;
+  a.walk = { x: dx / away, y: dy / away, went: 0, all: start[2] + rounds * round + stop[2] };
+  a.aim = [o.x + a.walk.x * a.walk.all / TILE_UNITS, o.y + a.walk.y * a.walk.all / TILE_UNITS];
+  return true;
+}
+
+// Stops as soon as its feet come out right.
+function softStop(o, a, { start, stop }, [, , round]) {
+  const { went, all, x, y } = a.walk;
+  const soonest = start[2] + Math.ceil(Math.max(0, went - start[2]) / round) * round + stop[2];
+  if (went >= all - stop[2] || soonest >= all) return;
+  a.walk.all = soonest;
+  a.aim = [o.x + x * (soonest - went) / TILE_UNITS, o.y + y * (soonest - went) / TILE_UNITS];
+}
+
+// A moment of its walk: slower in the first step and the last ones. Returns whether it goes on.
+function softWalk(o, a, { start, stop }, speed, dt) {
+  const w = a.walk, left = w.all - w.went;
+  const pace = Math.min(1, SOFT.slowest + (1 - SOFT.slowest) * Math.min(w.went / start[2], left / stop[2]));
+  const step = Math.min(left, speed * TILE_UNITS * pace * dt);
+  const nextX = o.x + w.x * step / TILE_UNITS, nextY = o.y + w.y * step / TILE_UNITS;
+  if (blockedAt(nextX + 0.5, nextY + 0.5, o, 0.2)) a.walk = null;
+  else {
+    w.went += step;
+    o.x = nextX;
+    o.y = nextY;
+    if (w.all - w.went < 1e-6) a.walk = null;
+  }
+  return !!a.walk;
+}
+
+// The picture for where it is in all that, or null if it's simply standing.
+function softPose(a, { turn, head, start, stop, at }, walk) {
+  const facing = a.facing, among = ([first, count], along) => first + Math.min(count, Math.floor(along * (count + 1))) - 1; // before its first picture, the pose it comes from
+  if (a.walk) {
+    const { went, all } = a.walk, [first, count, round] = walk;
+    const begins = first + Math.round(at * count), over = went - (all - stop[2]);
+    if (went < start[2]) {
+      const frame = among(start, went / start[2]);
+      return { facing, frame: frame < start[0] ? 0 : frame, lift: 0 };
+    }
+    if (over >= 0) {
+      const frame = among(stop, over / stop[2]);
+      return { facing, frame: frame < stop[0] ? begins : frame, lift: 0 };
+    }
+    return { facing, frame: first + Math.floor((at + (went - start[2]) / round) * count + 1e-6) % count, lift: 0 };
+  }
+  if (a.down > 0) {
+    if (a.down === 1) return { facing, frame: 13, lift: 0 };
+    const frame = among(head, a.down);
+    return { facing, frame: frame < head[0] ? 0 : frame, lift: 0 };
+  }
+  const part = a.turned === undefined ? 0 : Math.round((a.turned % 1) * (turn[1] + 1));
+  if (part > 0 && part <= turn[1]) return { facing: Math.floor(a.turned) % 4, frame: turn[0] + part - 1, lift: 0 };
+  return null;
 }
 
 // In the forest a mammal now and then sleeps. Someone walking or running nearby wakes it, and it runs off for a while; someone
@@ -3866,7 +4009,10 @@ function sleepOrFlee(o, a, way, dt, now) {
     if (!a.aim) return true;
     const dx = a.aim[0] - o.x, dy = a.aim[1] - o.y, left = Math.hypot(dx, dy);
     const step = (way.hops ? SLEEP.hop : SLEEP.flee) * dt;
-    a.facing = facingTowards(dx, dy);
+    if (softOf(o)) {
+      if (!turnsReady(a, facingTowards(dx, dy), dt / softPace(o), SOFT.fleeTurnMs)) return true;
+      a.ran = [dx / left, dy / left];
+    } else a.facing = facingTowards(dx, dy);
     const nextX = left <= step ? a.aim[0] : o.x + (dx / left) * step, nextY = left <= step ? a.aim[1] : o.y + (dy / left) * step;
     if (left <= step || blockedAt(nextX + 0.5, nextY + 0.5, o, 0.2)) a.aim = null;
     if (!blockedAt(nextX + 0.5, nextY + 0.5, o, 0.2)) {
@@ -3878,15 +4024,22 @@ function sleepOrFlee(o, a, way, dt, now) {
   }
   if (a.fleeUntil) { // it has settled where it got to
     a.fleeUntil = 0;
+    const soft = softOf(o);
+    if (soft && a.aim && a.ran && a.turned === a.facing) { // its last steps
+      const { start, stop } = soft;
+      a.walk = { x: a.ran[0], y: a.ran[1], went: start[2], all: start[2] + stop[2] };
+    }
+    a.ran = null;
     a.aim = null;
     a.homeX = o.x;
     a.homeY = o.y;
     a.restUntil = now + WANDER.restMs;
     return true;
   }
-  if (sleepersThisRound < SLEEP.most && !a.aim && now < a.restUntil && Math.random() < SLEEP.onResting * dt) {
+  if (sleepersThisRound < SLEEP.most && !a.aim && !a.walk && now < a.restUntil && Math.random() < SLEEP.onResting * dt) {
     sleepersThisRound++;
     a.sleepUntil = now + SLEEP.leastMs + Math.random() * SLEEP.moreMs;
+    a.down = 0;
   }
   return false;
 }
@@ -3907,19 +4060,27 @@ function updateAnimals(dt, now) {
   for (const o of objects) {
     if (!ANIMALS.has(o.word.sprite) || o.reaction) continue;
     const a = o.animal ??= { homeX: o.x, homeY: o.y, facing: Math.floor(Math.random() * 4), restUntil: now + Math.random() * WANDER.moreRestMs, aim: null, clock: Math.random() * 1000, hopAt: null };
-    const way = ANIMAL_WAYS[o.word.sprite];
+    const way = ANIMAL_WAYS[o.word.sprite], soft = softOf(o);
     if (placeName === "forest" && sleepOrFlee(o, a, way, dt, now)) continue;
+    if (soft && !a.aim && !a.walk) softRest(o, a, dt / softPace(o), now);
     if ((way.looks || way.greets) && now - (a.lookedAt ?? -Infinity) > WANDER.lookEveryMs) {
       a.head = facingTowards(me.x - o.x - 0.5, me.y - o.y - 0.5);
       a.lookedAt = now;
     }
     const close = Math.hypot(me.x - o.x - 0.5, me.y - o.y - 0.5) < (way.near ?? WANDER.near);
     a.greeting = !!way.greets && close;
-    if (a.greeting) a.facing = a.head; // turns to the player and stays to wag its tail
+    if (a.greeting && !soft) a.facing = a.head; // turns to the player and stays to wag its tail
     // Over the river there's nowhere to come down, so a crossing is always finished.
     if ((o === me.goal || close) && !a.crossing) {
-      if (a.aim) endFlight(o, a, now);
       a.restUntil = Math.max(a.restUntil, now + 500);
+      if (!a.walk) {
+        if (a.aim) endFlight(o, a, now);
+        continue;
+      }
+      softStop(o, a, soft, pacesOf(o).walk);
+    }
+    if (a.walk) {
+      if (!softWalk(o, a, soft, PACE_WALK, dt)) a.aim = null;
       continue;
     }
     if (!a.aim) {
@@ -3935,10 +4096,14 @@ function updateAnimals(dt, now) {
       a.aim ??= nextAnimalSpot(o, a);
       if (a.aim) a.total = Math.hypot(a.aim[0] - o.x, a.aim[1] - o.y);
       a.restUntil = now + WANDER.restMs + Math.random() * WANDER.moreRestMs + (way.pecks ? WANDER.peckRestMs : 0); // birds stay to feed
-      if (!a.aim) a.hopAt = now; // nowhere to go, so a jump on the spot
+      if (!a.aim && !soft) a.hopAt = now; // nowhere to go, so a jump on the spot
       continue;
     }
     const dx = a.aim[0] - o.x, dy = a.aim[1] - o.y;
+    if (soft) {
+      if (turnsReady(a, facingTowards(dx, dy), dt / softPace(o), SOFT.turnMs) && !softSetOff(o, a, soft, pacesOf(o).walk)) a.aim = null;
+      continue;
+    }
     const left = Math.hypot(dx, dy);
     const step = (way.flights || a.crossing ? WANDER.flight : way.flies ? WANDER.fly : way.hops ? WANDER.hop : pacesOf(o)?.walk ? PACE_WALK : WANDER.walk) * dt;
     a.clock += dt;
@@ -4006,7 +4171,9 @@ function overWater(ax, ay, bx, by) {
 }
 
 function nextAnimalSpot(o, a) {
-  const taken = (x, y) => objects.some((other) => other !== o && (Math.hypot(other.x - x, other.y - y) < 4 || (other.animal?.aim && Math.hypot(other.animal.aim[0] - x, other.animal.aim[1] - y) < 4)));
+  // Four tiles from any other, or, from one that's nearer than that already, further off than now: or two that ended up side by side would stay so.
+  const near = (other, x, y) => Math.hypot(other.x - x, other.y - y) < Math.min(4, Math.hypot(other.x - o.x, other.y - o.y) + 0.5);
+  const taken = (x, y) => objects.some((other) => other !== o && (near(other, x, y) || (other.animal?.aim && Math.hypot(other.animal.aim[0] - x, other.animal.aim[1] - y) < 4)));
   return shuffled(OPEN_SPOTS.land).find(([x, y]) => {
     const away = Math.hypot(x - o.x, y - o.y);
     return away > 0.5 && away < WANDER.step
@@ -4030,12 +4197,23 @@ function pecking(o, way, now) {
 async function buildStoreAhead() {
   if (!isShop(theme?.place)) return;
   const round = objects;
+  // Every file is asked for at once, and unpacked one at a time: fetched in turn as well, a quick phone spent half of the loading waiting for them.
+  for (let n = 0; n < 4; n++) if (!modelImages.has(`turning/stock_trolley-${n}/${CANVAS_DETAIL}`)) askForSheet(`stock_trolley-${n}`);
+  for (const o of round) {
+    const name = bakedName(o.word.sprite, o.word.colour);
+    if (window.MAHTTE_ANIMALS[name] && !sheetIsCut(name)) askForSheet(name);
+  }
   for (let n = 0; n < 4; n++) {
     await prepareTurning(`stock_trolley-${n}`);
     await breathe();
   }
   for (const o of round) {
     if (round !== objects) return;
+    const name = bakedName(o.word.sprite, o.word.colour);
+    if (window.MAHTTE_ANIMALS[name] && !sheetIsCut(name)) {
+      askForSheet(name);
+      await bakedSheets.get(name).open();
+    }
     modelImage(o.word.sprite, 0, 0, 0, o.word.colour);
     await breathe();
   }
@@ -4045,21 +4223,16 @@ const PICTURES_SETTLE_MS = 400;
 async function buildAnimalsAhead() {
   const round = objects;
   // Those with pictures made ahead: their pictures are loaded and cut while the guide is read, a few at a time.
-  const baked = [...new Set(objects.filter((o) => ANIMALS.has(o.word.sprite)).map((o) => bakedName(o.word.sprite, o.word.colour)))].filter((name) => window.MAHTTE_ANIMALS?.[name]);
-  for (const name of baked) bakedAnimal(name, 0, window.MAHTTE_ANIMALS[name].frames[0]); // asks for every sheet at once
-  for (const name of [...unpackedSheets.keys()]) if (!baked.includes(name)) unpackedSheets.delete(name);
+  const baked = [...new Set(objects.filter((o) => ANIMALS.has(o.word.sprite)).map((o) => bakedName(o.word.sprite, o.word.colour)))].filter((name) => window.MAHTTE_ANIMALS?.[name] && !sheetIsCut(name));
+  for (const name of baked) askForSheet(name); // every one at once
   for (const name of baked) {
-    const sheet = bakedSheets.get(name);
-    await sheet.decode().catch(() => {});
+    await bakedSheets.get(name).open();
     if (round !== objects) return;
-    unpackSheet(name);
-    const { frames } = window.MAHTTE_ANIMALS[name];
-    for (let facing = 0; facing < 4; facing++) {
-      for (const frame of frames) {
-        if (round !== objects) return;
-        bakedAnimal(name, facing, frame);
-      }
+    let cut = 0;
+    for (const _ of cutSheet(name)) {
+      if (++cut % 16) continue;
       await breathe();
+      if (round !== objects) return;
     }
   }
   // The pictures are still being finished on the GPU: with OK at once, play's first seconds stuttered (0.3 s lost on a Motorola moto g73,
@@ -4155,7 +4328,12 @@ function shopperPath(fromX, fromY, toX, toY, roundTrolley = true) {
 }
 
 function walkShopper(s, x, y, thenDo) {
+  if (!s.path.length) s.gone = 0; // from standing, it sets off gently
   s.path = shopperPath(s.x, s.y, x, y, s !== stocker); // the worker pushes it, or walks round it
+  s.stretch = null;
+  // From where it stands beside a tile's middle, straight on rather than back to the middle first.
+  const [first, second] = s.path;
+  if (second && strollOf(s) && Math.hypot(first[0] - s.x, first[1] - s.y) < 0.75 && Math.min(Math.abs(second[0] - s.x), Math.abs(second[1] - s.y)) < 0.05) s.path.shift();
   s.arrived = thenDo;
 }
 
@@ -4688,7 +4866,101 @@ function moveGoodsOnBelt(dt) {
   });
 }
 
+// Those drawn with a walk of real steps (STROLLERS in tools/make_mahtte.py). Every straight stretch is a whole number of steps, starting and
+// ending with the feet together, so that a foot on the floor stays where it is and corners and stops come out right.
+const STROLL = { turnMs: 260, early: 0.13, slowFor: 0.25, slowest: 0.45 };
+const strollOf = (s) => window.MAHTTE_ANIMALS?.[`person_${s.look?.replace("gear_", "")}`]?.walk;
+const facingTo = (dx, dy) => (Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 0 : 2));
+
+// The straight stretch ahead: where it ends, and which way the next one goes.
+function nextStretch(s) {
+  const ends = [s.x, s.y], [first] = s.path;
+  const facing = facingTo(first[0] - s.x, first[1] - s.y);
+  let points = 0;
+  for (const [x, y] of s.path) {
+    const dx = x - ends[0], dy = y - ends[1];
+    if (points && Math.hypot(dx, dy) > 0.01 && (facingTo(dx, dy) !== facing || Math.min(Math.abs(dx), Math.abs(dy)) > 0.05)) {
+      return { facing, points, then: facingTo(dx, dy), length: Math.hypot(ends[0] - s.x, ends[1] - s.y) };
+    }
+    [ends[0], ends[1]] = [x, y];
+    points++;
+  }
+  return { facing, points, then: null, length: Math.hypot(ends[0] - s.x, ends[1] - s.y) };
+}
+
+function strollAlong(s, dt, { perTile }) {
+  s.clock += dt;
+  s.turned ??= s.facing;
+  s.gone ??= 0;
+  let left = s.speed * dt;
+  while (left > 0 && s.path.length) {
+    if (!s.stretch) {
+      const next = nextStretch(s);
+      s.stretch = { ...next, went: 0, steps: Math.max(1, Math.round(next.length * perTile)), fromX: s.x, fromY: s.y, to: s.path[next.points - 1] };
+    }
+    const way = s.stretch;
+    s.facing = way.facing;
+    // Standing, it turns most of the way before it sets off. Whoever pushes the trolley faces it, and waits for it instead.
+    if (!s.gone && !s.pushing && Math.abs(((way.facing - s.turned + 6) % 4) - 2) > 0.5) return;
+    const togo = way.length - way.went;
+    if (way.then !== null && togo < STROLL.early) s.facing = way.then;
+    const ends = way.then === null ? togo : Infinity;
+    const eased = Math.min(1, STROLL.slowest + (1 - STROLL.slowest) * Math.min(s.gone, ends) / STROLL.slowFor);
+    const step = Math.min(left * eased, togo);
+    way.went += step;
+    s.gone += step;
+    left -= step / eased;
+    const along = way.length ? way.went / way.length : 1;
+    s.x = way.fromX + (way.to[0] - way.fromX) * along;
+    s.y = way.fromY + (way.to[1] - way.fromY) * along;
+    // The tiles on the way are done with as they're passed: the worker's trolley goes by the next one.
+    while (way.points > 1 && Math.hypot(s.path[0][0] - way.fromX, s.path[0][1] - way.fromY) <= way.went) {
+      s.path.shift();
+      way.points--;
+    }
+    if (way.length - way.went < 1e-6) {
+      s.path.splice(0, way.points);
+      s.foot = ((s.foot ?? 0) + way.steps) % 2;
+      s.stretch = null;
+    }
+  }
+  if (!s.path.length && s.arrived) {
+    const arrived = s.arrived;
+    s.arrived = null;
+    arrived();
+  }
+}
+
+function turnPerson(s, dt) {
+  s.turned ??= s.facing;
+  const left = ((s.facing - s.turned + 6) % 4) - 2, step = dt / STROLL.turnMs;
+  s.turned = Math.abs(left) <= step ? s.facing : (s.turned + Math.sign(left) * step + 4) % 4;
+}
+
+// Which way it faces and which picture: a turn's, a step's, or the one it has standing.
+function strollPose(s, { steps: [first, count], turn: [turnFrom, turns] }, standing) {
+  const turned = s.turned ?? s.facing, part = Math.round((turned % 1) * (turns + 1));
+  if (part > 0 && part <= turns) return { facing: Math.floor(turned) % 4, frame: turnFrom + part - 1 };
+  const facing = Math.round(turned) % 4, way = s.stretch;
+  if (!s.path.length || !way || !s.gone) return { facing, frame: standing };
+  if (s.paused && Math.abs((((way.went / way.length) * way.steps + 0.5) % 1) - 0.5) < 0.2) return { facing, frame: standing }; // the feet are together
+  const round = 0.25 + ((s.foot ?? 0) + (way.length ? way.went / way.length : 0) * way.steps) / 2;
+  return { facing, frame: first + Math.floor(round * count + 1e-6) % count };
+}
+
+// Without such a walk, the old one of two pictures.
+function personPose(s, walking, standing) {
+  const stroll = strollOf(s);
+  if (stroll) return strollPose(s, stroll, walking ? 0 : standing);
+  return { facing: s.facing, frame: walking ? 1 + (Math.floor(s.clock / SHOPPING.stepMs) % 2) : standing };
+}
+
 function walkAlong(s, dt) {
+  const stroll = strollOf(s);
+  if (stroll) {
+    strollAlong(s, dt, stroll);
+    return;
+  }
   let left = s.speed * dt;
   s.clock += dt;
   while (left > 0 && s.path.length) {
@@ -4866,7 +5138,7 @@ function setupStocker() {
   for (const name of ["person_stocker", ...[0, 1, 2, 3].map((n) => `stock_trolley-${n}`), ...PORTERS.looks.flatMap((look) => [`person_${look}`, `carried_${look}-one`])]) askForSheet(name);
   const spot = shuffled(stockSpots())[0];
   stocker = {
-    x: spot.x, y: spot.y, facing: spot.facing, spot, cartX: spot.x + 1, cartY: spot.y, cartAngle: 0, cartSpin: 0, cartReach: 1, cartLeft: 0, path: [], arrived: null, clock: 0, wait: 0, then: null,
+    look: "stocker", x: spot.x, y: spot.y, facing: spot.facing, spot, cartX: spot.x + 1, cartY: spot.y, cartAngle: 0, cartSpin: 0, cartReach: 1, cartLeft: 0, path: [], arrived: null, clock: 0, wait: 0, then: null,
     carrying: 0, count: 0, doing: "fill", pushing: false, away: false, alpha: 1, stock: stockLoad(), itemIn: STOCK.itemMs, moveIn: STOCK.moveAfter * Math.random() + STOCK.moveAfter, speed: SHOPPING.walk * PERSON_LOOKS.stocker.pace,
   };
 }
@@ -5026,7 +5298,8 @@ function updateStocker(dt) {
   }
   if (s.path.length) {
     // At a corner they step round with the trolley first, and then go on.
-    if (s.cartLeft < TROLLEY.waitsFrom) walkAlong(s, dt);
+    s.paused = s.cartLeft >= TROLLEY.waitsFrom;
+    if (!s.paused) walkAlong(s, dt);
     const way = Math.round(s.cartAngle / (Math.PI / 2));
     if (s.pushing) s.facing = [1, 0, 3, 2][((way % 4) + 4) % 4];
     return;
@@ -5111,15 +5384,18 @@ function updateShoppers(dt) {
   landOnBelt(performance.now());
   scanForPlayer(dt);
   updateStocker(dt);
+  if (stocker) turnPerson(stocker, dt);
   sendPorters();
   for (const p of porters) {
     useLane(p.lane);
     updatePorter(p, dt);
+    turnPerson(p, dt);
   }
   useLane(cart.lane);
   for (const s of shoppers) {
     useLane(s.lane ?? cart.lane);
     updateShopper(s, dt);
+    turnPerson(s, dt);
     useLane(cart.lane);
     s.alpha = Math.max(0, Math.min(1, s.alpha + (dt / SHOPPING.fadeMs) * (s.leaving ? -1 : 1)));
   }
@@ -5167,9 +5443,9 @@ function shopGoings(things, now, flying, onCounter) {
   if (stocker) {
     const walking = stocker.path.length > 0 && !stocker.wait;
     const filling = stocker.doing === "fill" && Math.floor(stocker.clock / STOCK.reachMs) % 2;
-    const frame = walking ? 1 + (Math.floor(stocker.clock / SHOPPING.stepMs) % 2) : filling || stocker.wait > 0 ? 3 : 0;
+    const stands = filling || stocker.wait > 0 ? 3 : 0;
     if (!stocker.away) {
-      things.push({ sprite: "person_stocker", x: stocker.x, y: stocker.y, facing: stocker.facing, frame, carrying: stocker.carrying, alpha: stocker.alpha, shadow: true });
+      things.push({ sprite: "person_stocker", x: stocker.x, y: stocker.y, ...personPose(stocker, walking, stands), carrying: stocker.carrying, alpha: stocker.alpha, shadow: true });
       things.push({ sprite: "stock_trolley", x: stocker.cartX, y: stocker.cartY, ...trolleyPicture(stocker), turns: true, carrying: boxesLeft(stocker.stock), alpha: stocker.alpha, shadow: true });
     }
   }
@@ -5209,17 +5485,18 @@ function shopGoings(things, now, flying, onCounter) {
     if (lane.bag) things.push({ ...onCounter("till_bag", LANES[i].bag), carrying: Number(lane.bag.slice(3)) });
   });
   for (const p of porters) {
-    const frame = p.path.length ? 1 + (Math.floor(p.clock / SHOPPING.stepMs) % 2) : p.wait > 0 ? 3 : 0;
-    things.push({ sprite: `person_${p.look}`, x: p.x, y: p.y, facing: p.facing, frame, carrying: p.carrying, alpha: p.alpha, shadow: true });
+    things.push({ sprite: `person_${p.look}`, x: p.x, y: p.y, ...personPose(p, p.path.length > 0, p.wait > 0 ? 3 : 0), carrying: p.carrying, alpha: p.alpha, shadow: true });
   }
   for (const s of shoppers) {
     const walking = s.path.length > 0;
     const reaching = s.doing === "pick" || s.doing === "takeBasket" || s.doing === "putBasket" || (s.doing === "unload" && s.wait > SHOPPING.unloadMs / 2);
-    const frame = walking ? 1 + (Math.floor(s.clock / SHOPPING.stepMs) % 2) : reaching ? 3 : s.doing === "pay" ? 4 : 0;
-    things.push({ sprite: `person_${s.look}`, x: s.x, y: s.y, facing: s.facing, frame, carrying: s.carriesBag ? s.bag : s.hasBasket ? shownGoods(s) : "none", alpha: s.alpha, shadow: true });
+    things.push({ sprite: `person_${s.look}`, x: s.x, y: s.y, ...personPose(s, walking, reaching ? 3 : s.doing === "pay" ? 4 : 0), carrying: s.carriesBag ? s.bag : s.hasBasket ? shownGoods(s) : "none", alpha: s.alpha, shadow: true });
   }
   return things;
 }
+
+// Now and then one that's standing has its head down, eating or sniffing at the ground.
+const headDown = (o, now) => placeName === "forest" && (o.word.sprite === "beana" || !!window.MAHTTE_ANIMALS?.[o.word.sprite]?.frames.includes(13)) && (now + o.phase * 4) % 11000 < 4200;
 
 // Which picture of an animal to draw now, and how high off the ground.
 function animalPose(o, now) {
@@ -5238,11 +5515,15 @@ function animalPose(o, now) {
       const hop = (a.clock % WANDER.hopMs) / WANDER.hopMs;
       return { facing: a.facing, frame: hop < 0.7 ? hopFrame(o, hop / 0.7) : 0, lift: Math.round(Math.sin((hop / 0.7) * Math.PI) * 5 * (hop < 0.7)) };
     }
-    const run = pacesOf(o)?.run;
+    const { run, soft, walk } = pacesOf(o) ?? {};
+    const between = soft && softPose(a, soft, walk);
+    if (between) return between;
     return { facing: a.facing, frame: run ? paceFrame(a, run) : 10 + (Math.floor(a.clock / SLEEP.fleeFrameMs) % 2), lift: 0 };
   }
-  // Now and then one that's standing has its head down, eating or sniffing at the ground.
-  if (a && !a.aim && placeName === "forest" && (o.word.sprite === "beana" || window.MAHTTE_ANIMALS?.[o.word.sprite]?.frames.includes(13)) && !a.greeting && (now + o.phase * 4) % 11000 < 4200) return { facing: a.facing, frame: 13, lift: 0 };
+  const { walk, run, soft } = pacesOf(o) ?? {};
+  const between = a && soft && softPose(a, soft, walk);
+  if (between) return between;
+  if (a && !soft && !a.aim && !a.greeting && headDown(o, now)) return { facing: a.facing, frame: 13, lift: 0 };
   if (a?.crossing && !way.flights) return { facing: a.facing, frame: 3 + (Math.floor(now / WANDER.beatMs) % 2), lift: Math.round(flightHeight(o, a)) };
   if (way?.acts) return { facing: o.facing ?? 0, frame: Math.floor((now + o.phase) / way.acts) % 2, lift: 0, head: way.head };
   if (!a) return { facing: o.facing ?? 0, frame: 0, lift: 0 };
@@ -5264,11 +5545,11 @@ function animalPose(o, now) {
     const along = (a.clock % WANDER.hopMs) / WANDER.hopMs;
     return { facing: a.facing, frame: hopFrame(o, along), lift: Math.round(Math.sin(along * Math.PI) * 4) };
   }
-  const { walk, run } = pacesOf(o) ?? {};
+  if (soft && a.aim) return { facing: a.facing, frame: 0, lift: 0 }; // just about to turn or set off
   if (a.aim) return { facing: a.facing, frame: walk ? paceFrame(a, walk) : 1 + (Math.floor(a.clock / WANDER.stepMs) % 2), lift: 0 };
   const hop = a.hopAt === null ? 1 : (now - a.hopAt) / WANDER.hopMs;
   if (hop < 1) return { facing: a.facing, frame: run ? run[0] : hopFrame(o, hop), lift: Math.round(Math.sin(hop * Math.PI) * 5) };
-  if (a.greeting) return { facing: a.facing, frame: 5 + (Math.floor(now / WANDER.wagMs) % 2), lift: 0 };
+  if (a.greeting && (!soft || a.turned === a.head)) return { facing: a.facing, frame: 5 + (Math.floor(now / WANDER.wagMs) % 2), lift: 0 };
   return { facing: a.facing, frame: pecking(o, way, now) ? 5 : 0, lift: 0 };
 }
 
@@ -5309,7 +5590,7 @@ function sitAtChair(chair, repeat) {
 
 // The C key: sits at a chair in the classroom, or else crouches.
 function sitOrCrouch(repeat) {
-  if (paused || theme?.lesson) return;
+  if (paused || theme?.lesson || me.jumpedAt !== null) return; // not in the air; C still held on landing crouches then, as its key repeats
   const chair = theme?.desks && chairNearMe();
   if (chair) sitAtChair(chair, repeat);
   else crouching = true;
@@ -5461,6 +5742,15 @@ function moveCharacter(dt, now) {
       }
     }
   }
+  // No turning in the air: a jump keeps the direction it set off in, and one from standing goes straight up.
+  if (me.jumpedAt !== null && (mx || my)) {
+    const size = Math.hypot(mx, my);
+    if (!me.jumpWay && now - dt - me.jumpedAt < JUMP.setOffMs) me.jumpWay = [mx / size, my / size];
+    const [wayX, wayY] = me.jumpWay || [0, 0];
+    if (me.jumpWay && (mx * wayX + my * wayY) / size < 0.97) me.strayed = true;
+    mx = wayX;
+    my = wayY;
+  }
   // Tapped a desk: sit down on arriving at its chair.
   if (me.sitWhenThere && !paused) {
     if (Math.hypot(me.sitWhenThere.x - me.x, me.sitWhenThere.y - me.y) < SIT.reach) {
@@ -5526,7 +5816,7 @@ function moveCharacter(dt, now) {
     if (stepNumber !== me.lastStep && me.jumpedAt === null) stepOn(now, 5, me.running ? STEP_LOUDNESS.run : crouching ? STEP_LOUDNESS.crouch : STEP_LOUDNESS.walk);
     me.lastStep = stepNumber;
     // A tapped route gives up if something blocks it, instead of pushing forever.
-    if (me.route.length && !ix && !iy) {
+    if (me.route.length && !ix && !iy && me.jumpedAt === null) {
       const left = Math.hypot(me.route[0][0] - me.x, me.route[0][1] - me.y);
       if (left < me.closest - 0.02) {
         me.closest = left;
@@ -5609,6 +5899,8 @@ function jump() {
   if (performance.now() < (me.heldUntil ?? 0) || paused || crouching || me.sittingOn || me.jumpedAt !== null || me.knockedAt !== null) return;
   action = null;
   me.jumpedAt = performance.now();
+  me.jumpWay = null;
+  me.strayed = false;
 }
 
 // Browsers only allow sound after the player has pressed something, and differ in what counts.

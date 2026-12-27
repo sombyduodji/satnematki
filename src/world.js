@@ -52,6 +52,15 @@ function drawLiving(image, x, y, { lean = 0, squash = 0, flip = false } = {}) {
   // cost the forest most of a frame.
   if (!squash && !flip) {
     const bands = Math.min(LEAN_BANDS, rows);
+    if (ctx.gpu) {
+      const list = [];
+      for (let band = 0; band < bands; band++) {
+        const from = Math.round((band * rows) / bands), to = Math.round(((band + 1) * rows) / bands);
+        list.push([from, to, Math.round(lean * (1 - (from + to) / 2 / rows) * CANVAS_DETAIL) / CANVAS_DETAIL]);
+      }
+      ctx.drawBands(source, x, y, image.width, rows, list);
+      return;
+    }
     for (let band = 0; band < bands; band++) {
       const from = Math.round((band * rows) / bands), to = Math.round(((band + 1) * rows) / bands);
       const shift = Math.round(lean * (1 - (from + to) / 2 / rows) * CANVAS_DETAIL) / CANVAS_DETAIL;
@@ -318,14 +327,11 @@ const FOREST_DETAIL = 4;
 const FOREST_TREES = { P: [[48, 88], [54, 102], [58, 116]], S: [[40, 66], [46, 80], [52, 94]], B: [[34, 70], [38, 84], [42, 98]], J: [[16, 24], [18, 30]], R: [[30, 40], [34, 46]] };
 const forestTreeImages = new Map();
 // A fine picture made ready at the canvas's own detail, so the forest's hundred trees aren't shrunk from four times over every frame.
+// Its fine picture is either a file's address or, for one the game doubled itself, a canvas that's ready as it is.
 function fittedFine(image) {
-  const fine = image.fine, detail = CANVAS_DETAIL;
-  if (detail >= 4 || !fine.complete || !fine.naturalWidth) return fine;
-  if (image.fitted?.detail !== detail) {
-    const fitted = (image.fitted = { detail, ready: null });
-    fittedImage(fine, image.width * detail, image.height * detail).then((ready) => (fitted.ready = ready));
-  }
-  return image.fitted.ready ?? fine;
+  if (typeof image.fine !== "string") return image.fine;
+  if (image.fitted?.detail !== CANVAS_DETAIL) image.fitted = loadFitted(image.fine, image.fitted);
+  return fittedNow(image.fitted);
 }
 
 function forestTreeImage(kind, which) {
@@ -333,8 +339,7 @@ function forestTreeImage(kind, which) {
   if (!forestTreeImages.has(key)) {
     const plain = document.createElement("canvas");
     [plain.width, plain.height] = FOREST_TREES[kind][which];
-    plain.fine = keepTrying(new Image());
-    plain.fine.src = `art/forest/tree-${key}.png`;
+    plain.fine = `art/forest/tree-${key}.png`;
     forestTreeImages.set(key, plain);
   }
   return forestTreeImages.get(key);
@@ -348,10 +353,7 @@ const FOREST_CHURCH = { x0: 46, y0: 27, x1: 58, y1: 37, w: 360, h: 214, ax: 180,
 let forestChurchImage = null, forestFenceImage = null;
 // The church and its fence at the size they're drawn: scaling such big pictures every frame cost several milliseconds.
 function churchPicture(entry, src) {
-  if (!entry || entry.detail !== CANVAS_DETAIL) {
-    entry = loadFitted(src, () => [FOREST_CHURCH.w * CANVAS_DETAIL, FOREST_CHURCH.h * CANVAS_DETAIL]);
-    entry.detail = CANVAS_DETAIL;
-  }
+  if (entry?.detail !== CANVAS_DETAIL) entry = loadFitted(src, entry);
   return entry;
 }
 
@@ -362,10 +364,16 @@ const madeSheets = new Map();
 function madeSheet() {
   const key = `${placeName}/${CANVAS_DETAIL}`;
   if (!madeSheets.has(key)) {
-    const scale = CANVAS_DETAIL / 4;
-    madeSheets.set(key, loadFitted(`art/${placeName}/fixtures.webp`, (image) => [image.naturalWidth * scale, image.naturalHeight * scale]));
+    const before = [...madeSheets].find(([other]) => other.startsWith(`${placeName}/`))?.[1];
+    madeSheets.clear(); // only this place's, and at one size: the store's is 18 MB at its finest
+    madeSheets.set(key, loadFitted(`art/${placeName}/fixtures.webp`, before));
   }
   return madeSheets.get(key);
+}
+// The sheet to draw from now, and how big it is beside the one the tiles are listed for.
+function madeSheetNow() {
+  const sheet = fittedNow(madeSheet());
+  return { sheet, scale: sheet?.scale ?? 1 };
 }
 // The store's signs are empty boards in its pictures (tools/make_store.py), and the word is written on them here, in the player's
 // language and in the font that comes with the game (art/fonts/satne-sign.woff2), so one store serves every language.
@@ -446,7 +454,7 @@ function placeThings() {
 
 // A piece of furniture from a room's sheet, where it goes in the world: from tools/rooms3d.py, in picture pixels, four to the world's pixel.
 function paintPiece([sx, sy, w, h, left, top]) {
-  const { ready, plain } = madeSheet(), sheet = ready ?? plain, scale = ready ? CANVAS_DETAIL / 4 : 1;
+  const { sheet, scale } = madeSheetNow();
   if (!sheet) return;
   ctx.lit = false; // its light is in it already
   ctx.drawImage(sheet, sx * scale, sy * scale, w * scale, h * scale, left / 4, top / 4, w / 4, h / 4);
@@ -458,6 +466,7 @@ function loadPlace(name) {
   setViewDetail(name);
   const place = window.MAHTTE_MAPS[name];
   placeName = name;
+  for (const key of [...forestChunks.keys()]) if (!key.startsWith(`${MADE_GROUNDS[name]?.folder}/`)) forestChunks.delete(key); // other places' grounds
   MAP = place.rows;
   START = place.start;
   SPOTS = place.spots;
@@ -1124,6 +1133,7 @@ function chooseCanvasDetail() {
 
 function fitCanvas() {
   chooseCanvasDetail();
+  if (freshAt && freshAt !== CANVAS_DETAIL) freshPictures(); // every picture is about to be made at the new size
   if (canvas.width !== VIEW_W * CANVAS_DETAIL || canvas.height !== VIEW_H * CANVAS_DETAIL) {
     // Each on its own, as setting even the same size again makes the GPU's buffer anew.
     if (canvas.width !== VIEW_W * CANVAS_DETAIL) canvas.width = VIEW_W * CANVAS_DETAIL;
@@ -1174,7 +1184,7 @@ function keepItSmooth(now) {
     // Half the size if it divides evenly, as each pixel then is exactly two of the screen's.
     mostDetail = screenStep && screenStep % 2 === 0 && CANVAS_DETAIL > screenStep / 2 ? screenStep / 2 : CANVAS_DETAIL === 3 ? 2 : Math.max(2, CANVAS_DETAIL - 1);
     fitCanvas();
-  } else if (settingUp === 0) unpackedSheets.clear(); // the animals' pictures are cut, and at this size they stay
+  }
   smoothFrom = now;
   smoothFrames = 0;
 }
@@ -1186,14 +1196,54 @@ function keepItSmooth(now) {
 let fittingQueue = Promise.resolve();
 let fittingLeft = 0;
 let fittingDone = [];
-function fittedImage(image, width, height) {
-  fittingLeft++;
-  const job = fittingQueue.then(() => fitImageNow(image, width, height));
-  fittingQueue = job.then(() => new Promise((resolve) => setTimeout(resolve, 0)), () => {});
-  job.finally(() => {
-    if (--fittingLeft === 0) fittingDone.splice(0).forEach((resolve) => resolve());
+let fitWorker; // src/fit-worker.js, or null where there can't be one
+const fitJobs = new Map();
+const FIT_WAIT_MS = 15000;
+let fitJob = 0;
+// A picture file, unpacked at this much of its size.
+async function fittedFile(file, scale) {
+  if (fitWorker === undefined) {
+    fitWorker = null;
+    try {
+      if (typeof file !== "string") fitWorker = new Worker("src/fit-worker.js");
+    } catch { /* done here instead */ }
+    if (fitWorker) {
+      fitWorker.onmessage = ({ data: { id, picture } }) => { fitJobs.get(id)?.(picture); fitJobs.delete(id); };
+      fitWorker.onerror = () => { // it couldn't be loaded
+        fitWorker = null;
+        for (const done of fitJobs.values()) done(null);
+        fitJobs.clear();
+      };
+    }
+  }
+  const picture = fitWorker && await new Promise((done) => {
+    fitJobs.set(++fitJob, done);
+    setTimeout(done, FIT_WAIT_MS, null); // should the worker have died without a word
+    fitWorker.postMessage({ id: fitJob, file, scale });
   });
+  if (picture) return picture;
+  const job = fittingQueue.then(async () => {
+    const whole = await unpackedPicture(file);
+    if (scale === 1) return whole;
+    const fitted = await fitImageNow(whole, (whole.naturalWidth || whole.width) * scale, (whole.naturalHeight || whole.height) * scale);
+    whole.close?.();
+    return fitted;
+  });
+  fittingQueue = job.then(() => new Promise((resolve) => setTimeout(resolve, 0)), () => {});
   return job;
+}
+// Every picture that what's on the screen needs. Some are asked for only as a frame is drawn, and at another size once the window has
+// settled, so none being on the way counts only after the game has drawn for a moment: the guide's OK came with 40 still to come.
+const SCREEN_DRAWN_MS = 60;
+async function screenReady(wanted) {
+  do {
+    await picturesFitted();
+    drawnAt = 0; // the next frame draws, however long it is since the last
+    await new Promise((resolve) => setTimeout(resolve, SCREEN_DRAWN_MS));
+  } while (wanted() && !document.hidden && (fittingLeft || fittedTo !== `${window.innerWidth}x${window.innerHeight}`));
+}
+function oneFitted() {
+  if (--fittingLeft === 0) fittingDone.splice(0).forEach((resolve) => resolve());
 }
 function picturesFitted() {
   return fittingLeft ? new Promise((resolve) => fittingDone.push(resolve)) : Promise.resolve();
@@ -1245,19 +1295,99 @@ function tryWhenOnline(image) {
   return image;
 }
 
-function loadFitted(src, size) {
-  // The plain picture is there to draw until the fitted one is.
-  const entry = { ready: null, plain: null };
-  const image = keepTrying(new Image());
-  image.onload = async () => {
-    entry.plain = image;
-    const [w, h] = size(image);
-    entry.ready = await fittedImage(image, w, h);
-    entry.plain = null;
+// A picture the game fetches and unpacks itself, used as an Image is: src, "load" and "error". The browser keeps an Image unpacked for as
+// long as it likes, and at times twice: the animals' and people's sheets were 220 MB of a forest round (Chrome, 2026-12-26). This one is
+// unpacked by open(), there to draw as its source until close(), and between the two only its file is kept.
+class FetchedPicture extends EventTarget {
+  constructor({ atOnce = false, unpackedBy = unpackedPicture } = {}) {
+    super();
+    Object.assign(this, { atOnce, unpackedBy, address: "", file: null, fetched: null, opening: null, source: null, failed: false });
+  }
+  get src() { return this.address; }
+  set src(address) {
+    this.address = address;
+    this.failed = false;
+    this.fetched = this.fetchFile(address);
+    if (this.atOnce) this.open();
+  }
+  async fetchFile(address) {
+    try {
+      if (location.protocol === "file:") this.file = address; // opened from a folder, nothing can be fetched
+      else {
+        const response = await fetch(address);
+        if (!response.ok) throw new Error(response.status);
+        const file = await response.blob();
+        if (address === this.address) this.file = file;
+      }
+    } catch {
+      if (address === this.address) this.fail();
+    }
+  }
+  fail() {
+    this.failed = true;
+    this.dispatchEvent(new Event("error"));
+  }
+  open() {
+    if (this.source) return Promise.resolve();
+    return (this.opening ??= this.unpack().finally(() => (this.opening = null)));
+  }
+  async unpack() {
+    await this.fetched;
+    if (this.failed || !this.file) return;
+    try {
+      this.source = await this.unpackedBy(this.file);
+    } catch {
+      this.fail();
+      return;
+    }
+    this.dispatchEvent(new Event("load"));
+  }
+  close() {
+    this.source?.close?.();
+    this.source = null;
+  }
+}
+async function unpackedPicture(file) {
+  if (typeof file !== "string") {
+    try {
+      return await createImageBitmap(file);
+    } catch {
+      // A browser that can't do it this way gets it as an Image.
+    }
+  }
+  const image = new Image(), address = typeof file === "string" ? file : URL.createObjectURL(file);
+  image.src = address;
+  try {
+    await image.decode();
+  } finally {
+    if (address !== file) URL.revokeObjectURL(address);
+  }
+  return image;
+}
+
+// A picture made at four times the world's size, at the size it's drawn. before: the same one as it was fitted last, to draw until this one is there.
+function loadFitted(src, before) {
+  const detail = CANVAS_DETAIL, scale = detail / BAKED_DETAIL;
+  const entry = { detail, ready: null, before: before?.ready ?? before?.before ?? null };
+  const image = keepTrying(new FetchedPicture({ atOnce: true, unpackedBy: (file) => fittedFile(file, scale) }));
+  // A round's guide waits for it from now on, unless it can't be fetched.
+  let waitedFor = true;
+  fittingLeft++;
+  const arrived = () => {
+    if (waitedFor) oneFitted();
+    waitedFor = false;
   };
+  image.addEventListener("error", arrived);
+  image.addEventListener("load", () => {
+    entry.ready = Object.assign(image.source, { scale });
+    entry.before = image.file = null;
+    arrived();
+  });
   image.src = src;
   return entry;
 }
+// What there is to draw of it. Behind a round's guide only the right size, as what's drawn takes room on the GPU: its OK waits for them.
+const fittedNow = ({ ready, before }) => ready ?? (ctx.gpu && roundLoading ? null : before);
 
 function setViewDetail(place) {
   viewPlace = place;
@@ -1269,17 +1399,29 @@ function setViewDetail(place) {
   canvas.height = VIEW_H * CANVAS_DETAIL;
   fineQueue.length = 0;
   fineQueued.clear();
+  freshPictures();
 }
+// The GPU's pages of pictures, emptied: two hold a place at the size a phone shows it, and more are added if they fill.
+function freshPictures() {
+  freshAt = CANVAS_DETAIL;
+  if (ctx.gpu) ctx.freshPictures(CANVAS_DETAIL > 2 ? 4 : 2);
+}
+let freshAt = 0;
 
 // Kept without end, the pictures took 913 MB after 32 rounds in one page (Galaxy Z Flip5, 2026-11-23), enough to get the tab
-// closed on a phone with less memory. A forest round alone makes about 370 MB of them, so as a round's place opens (behind its
+// closed on a phone with less memory. As a round's place opens (behind its
 // loading guide) and they take more than this, the ones no place has asked for the longest are let go, but none the last place used.
-const MODEL_IMAGES_MAX_BYTES = 512 * 1024 * 1024;
+const MODEL_IMAGES_MAX_BYTES = 64 * 1024 * 1024; // a forest round makes 14 MB at the size a phone shows, 57 at the finest
 const pictureBytes = (image) => image.width * image.height * 4;
 function forgetOldPictures() {
   placesOpened++;
   let bytes = 0;
   for (const image of modelImages.values()) bytes += pictureBytes(image);
+  // Sheets are packed as a place is left, and their files let go once two places have opened without them.
+  for (const [sprite, sheet] of bakedSheets) {
+    sheet.close();
+    if (sheet.usedAt < placesOpened - 2) bakedSheets.delete(sprite);
+  }
   if (bytes <= MODEL_IMAGES_MAX_BYTES) return;
   const oldestFirst = [...modelImages].filter(([, image]) => image.usedAt < placesOpened - 1).sort(([, a], [, b]) => a.usedAt - b.usedAt);
   for (const [key, image] of oldestFirst) {
@@ -1293,7 +1435,8 @@ function forgetOldPictures() {
 function carriedImage(sprite, facing, frame, carrying) {
   if (!sprite?.startsWith("person_") || !window.MAHTTE_ANIMALS?.[sprite.replace("person_gear_", "person_")] || carrying === "none" || carrying === undefined) return null;
   const name = `carried_${sprite.slice(7)}`;
-  const hand = frame === 3 || frame === 4 ? 3 : 0;
+  const turning = window.MAHTTE_ANIMALS[`${name}-${carrying}`]?.frames.includes(frame);
+  const hand = turning ? frame : frame === 3 || frame === 4 ? 3 : 0;
   if (!window.MAHTTE_ANIMALS[`${name}-${carrying}`] && (!MODELS[name] || !MODELS[name](hand, carrying).length)) return null;
   return modelImage(name, facing, hand, facing, carrying);
 }
@@ -1365,22 +1508,59 @@ function pumpFinePictures() {
 // Animals made ahead by tools/make_animals.py. They're sharp from the start, and the game needn't draw them.
 const BAKED_DETAIL = 4;
 const bakedSheets = new Map();
-// Sheets unpacked and kept by the CPU while their pictures are cut from them: from the PNG itself the browser at times unpacked the whole
-// sheet again for each picture (16 ms on a OnePlus Nord N10). Let go in keepItSmooth(), once the pictures needn't be cut anew at a smaller size.
-const unpackedSheets = new Map();
-function unpackSheet(sprite) {
+// What to cut a sheet's pictures from, if it's unpacked now; if not, it will be in a moment. While a round loads, the many-posed animals'
+// big sheets are unpacked one at a time by what makes their pictures ahead, and not by drawing the scene behind the guide.
+function openSheet(sprite) {
+  askForSheet(sprite);
   const sheet = bakedSheets.get(sprite);
-  if (!ctx.gpu || unpackedSheets.has(sprite) || !sheet?.naturalWidth) return;
-  const c = Object.assign(document.createElement("canvas"), { width: sheet.naturalWidth, height: sheet.naturalHeight });
-  c.getContext("2d", { willReadFrequently: true }).drawImage(sheet, 0, 0);
-  unpackedSheets.set(sprite, c);
+  if (!sheet) return null;
+  sheet.usedAt = placesOpened;
+  if (!sheet.source && !sheet.failed && !(roundLoading && drawingWorld && window.MAHTTE_ANIMALS[sprite].cells)) sheet.open();
+  return sheet.source;
 }
+// Whether all of its pictures are there at the size the screen shows.
+const sheetIsCut = (sprite) => {
+  const { frames, rows } = window.MAHTTE_ANIMALS[sprite];
+  for (let facing = 0; facing < rows; facing++) for (const frame of frames) if (!modelImages.has(`baked/${sprite}/${facing}/${frame}/${CANVAS_DETAIL}`)) return false;
+  return true;
+};
+// All of a sheet's pictures that aren't cut yet, one by one; then it's packed again.
+function* cutSheet(sprite) {
+  const { frames, rows } = window.MAHTTE_ANIMALS[sprite], detail = CANVAS_DETAIL;
+  for (let facing = 0; facing < rows; facing++) for (const frame of frames) {
+    if (detail !== CANVAS_DETAIL) return; // the screen's size has changed: they'll be asked for anew
+    if (bakedAnimal(sprite, facing, frame)) yield;
+  }
+  bakedSheets.get(sprite)?.close();
+}
+// The rest of the pictures of someone who has just come in view, a little at a time: cut as each was first needed, they made a slow phone
+// late for the frame.
+const cutQueue = new Map(); // sprite → what's left to cut
+let cutting = false;
+function cutTheRest(sprite) {
+  if (cutQueue.has(sprite)) return;
+  cutQueue.set(sprite, cutSheet(sprite));
+  if (cutting) return;
+  cutting = true;
+  setTimeout(pumpCutting, FINE_REST_MS);
+}
+function pumpCutting() {
+  const until = performance.now() + CUT_BUDGET_MS;
+  for (const [sprite, pictures] of cutQueue) {
+    if (!bakedSheets.get(sprite)?.source) cutQueue.delete(sprite); // done already, or let go
+    else while (performance.now() < until) if (pictures.next().done) { cutQueue.delete(sprite); break; }
+    if (performance.now() >= until) break;
+  }
+  cutting = cutQueue.size > 0;
+  if (cutting) setTimeout(pumpCutting, FINE_REST_MS);
+}
+const CUT_BUDGET_MS = 2;
 // One breed of dog to a round. They're all simply the word for dog, and the card only names the breed once it's found.
 const DOG_BREEDS = { lapinkoira: "suomenlapinkoira", lapinporokoira: "lapinporokoira", pystykorva: "suomenpystykorva", pohjanpystykorva: "pohjanpystykorva", hirvikoira: "norjanhirvikoira", karhukoira: "karjalankarhukoira", husky: "siperianhusky", labradori: "labradorinnoutaja" };
 let dogBreed = "lapinkoira";
 const chooseDogBreed = () => { const breeds = Object.keys(DOG_BREEDS); dogBreed = breeds[Math.floor(Math.random() * breeds.length)]; };
 function askForSheet(sprite) {
-  if (window.MAHTTE_ANIMALS?.[sprite] && !bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new Image()), { src: `art/animals/${sprite}.png` }));
+  if (window.MAHTTE_ANIMALS?.[sprite] && !bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new FetchedPicture()), { src: `art/animals/${sprite}.png`, usedAt: placesOpened }));
 }
 // What isn't see-through in a picture, as x, y, w, h, or null if all of it is.
 function opaqueBox({ data, width, height }) {
@@ -1405,17 +1585,21 @@ function sheetCell({ frames, cells, w, h }, row, column) {
   return cells.slice(at, at + 6);
 }
 function bakedAnimal(sprite, facing, frame) {
-  askForSheet(sprite);
-  const sheet = bakedSheets.get(sprite);
-  if (!sheet?.complete || !sheet.naturalWidth) return null;
   const info = window.MAHTTE_ANIMALS[sprite], { frames, rows } = info;
   const column = Math.max(0, frames.indexOf(frame));
-  const key = `baked/${sprite}/${facing}/${frames[column]}/${CANVAS_DETAIL}`;
+  facing %= rows;
+  const keyAt = (detail) => `baked/${sprite}/${facing}/${frames[column]}/${detail}`, key = keyAt(CANVAS_DETAIL);
   if (!modelImages.has(key)) {
+    const sheet = openSheet(sprite);
+    if (!sheet) {
+      // Its sheet is on its way: at another size meanwhile, if it has been drawn at one, as when the view has just been zoomed.
+      for (const detail of ZOOMS) if (modelImages.has(keyAt(detail))) return modelImages.get(keyAt(detail));
+      return null;
+    }
     const c = document.createElement("canvas");
     // People and animals come in many pictures, so each only as big as it needs to be. Others are looked at by where they are in the whole picture.
     const tight = !!info.cells || sprite.startsWith("person_") || sprite.startsWith("carried_");
-    const [fromX, fromY, w, h, inX, inY] = sheetCell(info, facing % rows, column);
+    const [fromX, fromY, w, h, inX, inY] = sheetCell(info, facing, column);
     const x = info.x + inX, y = info.y + inY;
     // Only as fine as the screen will show, so that it's copied rather than scaled every time it's drawn.
     const scale = CANVAS_DETAIL / BAKED_DETAIL;
@@ -1426,13 +1610,15 @@ function bakedAnimal(sprite, facing, frame) {
       c.offsetX = Math.round((x / BAKED_DETAIL) * CANVAS_DETAIL) / CANVAS_DETAIL;
       c.offsetY = Math.round((y / BAKED_DETAIL) * CANVAS_DETAIL) / CANVAS_DETAIL;
     }
-    if (info.cells) unpackSheet(sprite);
     // Measured below and sent to the GPU later: kept by the CPU for that, as each look at a GPU canvas waited ~10 ms (OnePlus Nord N10).
-    const g = c.getContext("2d", info.cells && ctx.gpu ? { willReadFrequently: true } : READ_BACK);
+    const g = c.getContext("2d", tight && ctx.gpu ? { willReadFrequently: true } : READ_BACK);
     g.imageSmoothingQuality = "high";
-    g.drawImage(unpackedSheets.get(sprite) ?? sheet, fromX, fromY, w, h, tight ? 0 : Math.round(x * scale), tight ? 0 : Math.round(y * scale), Math.ceil(w * scale), Math.ceil(h * scale));
-    if (info.cells && ctx.gpu) c.trim = opaqueBox(g.getImageData(0, 0, c.width, c.height)); // so that the GPU gets it as it is, in play
+    g.drawImage(sheet, fromX, fromY, w, h, tight ? 0 : Math.round(x * scale), tight ? 0 : Math.round(y * scale), Math.ceil(w * scale), Math.ceil(h * scale));
+    // So that the GPU gets it as it is, in play. A many-posed animal's are cut close in its sheet, and reading each back was a sixth of a
+    // forest round's loading.
+    if (tight && ctx.gpu) c.trim = info.cells ? { x: 0, y: 0, w: c.width, h: c.height } : opaqueBox(g.getImageData(0, 0, c.width, c.height));
     modelImages.set(key, c);
+    cutTheRest(sprite);
   }
   return modelImages.get(key);
 }
@@ -1440,12 +1626,11 @@ function bakedAnimal(sprite, facing, frame) {
 // phone for up to 0.38 s (OnePlus Nord N10, 2026-12-26). Its whole sheet is fitted to the screen as one picture instead, and drawn from.
 const TURN_GAP = 4; // empty pixels between its pictures, so that none shows at another's edge
 function turningSheet(sprite) {
-  askForSheet(sprite);
-  const sheet = bakedSheets.get(sprite);
-  if (!sheet?.complete || !sheet.naturalWidth) return null;
   const key = `turning/${sprite}/${CANVAS_DETAIL}`;
   let c = modelImages.get(key);
   if (!c) {
+    const sheet = openSheet(sprite);
+    if (!sheet) return ZOOMS.map((detail) => modelImages.get(`turning/${sprite}/${detail}`)).find(Boolean) ?? null;
     const { frames, rows, w, h } = window.MAHTTE_ANIMALS[sprite], scale = CANVAS_DETAIL / BAKED_DETAIL;
     const wide = Math.ceil(w * scale), high = Math.ceil(h * scale);
     c = Object.assign(document.createElement("canvas"), { width: (wide + TURN_GAP) * frames.length, height: (high + TURN_GAP) * rows });
@@ -1454,6 +1639,7 @@ function turningSheet(sprite) {
     for (let row = 0; row < rows; row++) for (let i = 0; i < frames.length; i++) g.drawImage(sheet, i * w, row * h, w, h, i * (wide + TURN_GAP), row * (high + TURN_GAP), wide, high);
     Object.assign(c, { detail: CANVAS_DETAIL, wide, high });
     modelImages.set(key, c);
+    bakedSheets.get(sprite).close();
   }
   c.usedAt = placesOpened;
   return c;
@@ -1467,8 +1653,10 @@ function paintTurning(sprite, facing, frame, x, y) {
 }
 // Made and sent to the GPU while a round loads.
 async function prepareTurning(sprite) {
-  askForSheet(sprite);
-  await bakedSheets.get(sprite)?.decode().catch(() => {});
+  if (!modelImages.has(`turning/${sprite}/${CANVAS_DETAIL}`)) {
+    askForSheet(sprite);
+    await bakedSheets.get(sprite)?.open();
+  }
   const c = turningSheet(sprite);
   if (c && ctx.gpu) ctx.entryFor(c, 0, 0, c.width, c.height);
 }
@@ -1479,7 +1667,8 @@ const SWISH_MS = 170, SWISH_EVERY = 34;
 const STEP_FRAME_MS = 95, BEAT_FRAME_MS = 31, BIG_BEAT_FRAME_MS = 53, FLUTTER_FRAME_MS = 58;
 const BIG_BIRDS = new Set(["goaskin", "njukca", "beahceloddi", "goahppil", "cuonja"]);
 function swishFrame(sprite, frame) {
-  const { frames } = window.MAHTTE_ANIMALS[sprite] ?? window.MAHTTE_ANIMALS[`beana-${dogBreed}`];
+  const { frames, walk } = window.MAHTTE_ANIMALS[sprite] ?? window.MAHTTE_ANIMALS[`beana-${dogBreed}`];
+  if (walk?.bob || sprite.startsWith("carried_")) return frame; // a customer's own steps, picked already
   const time = performance.now() + sprite.length * 47;
   if (frames.includes(40)) return 40 + Math.floor(time / FLUTTER_FRAME_MS) % 6;
   if (frames.includes(30) && (frame === 3 || frame === 4)) return 30 + Math.floor(time / (BIG_BIRDS.has(sprite) ? BIG_BEAT_FRAME_MS : BEAT_FRAME_MS)) % 8;
@@ -1496,7 +1685,7 @@ const NOTHING_YET = Object.assign(document.createElement("canvas"), { width: 1, 
 // A thing that comes in several kinds has a picture for each, named after the kind.
 const bakedName = (sprite, colour) => (sprite === "beana" ? `beana-${dogBreed}` : window.MAHTTE_ANIMALS?.[`${sprite}-${colour}`] ? `${sprite}-${colour}` : sprite.replace("person_gear_", "person_"));
 // A picture that couldn't be loaded (offline, say) is drawn the old way instead, so that nothing goes missing for good.
-const bakedFailed = (baked) => { const sheet = bakedSheets.get(baked); return !!sheet && sheet.complete && !sheet.naturalWidth; };
+const bakedFailed = (baked) => { const sheet = bakedSheets.get(baked); return !!sheet?.failed; };
 // While the world is being drawn, a picture on its way is left out for the moment it takes to load: drawing it the old way
 // meanwhile took a mid-range phone 5 s at the start of a forest round (OnePlus Nord N10, 2026-11-13).
 let drawingWorld = false;
@@ -1669,8 +1858,7 @@ function forestChunk(folder, column, row) {
   const key = `${folder}/ground-${column}-${row}.webp`;
   let chunk = forestChunks.get(key);
   if (!chunk || chunk.detail !== CANVAS_DETAIL) {
-    chunk = loadFitted(key, () => [FOREST_CHUNK * CANVAS_DETAIL, FOREST_CHUNK * CANVAS_DETAIL]);
-    chunk.detail = CANVAS_DETAIL;
+    chunk = loadFitted(key, chunk);
     forestChunks.set(key, chunk);
   }
   return chunk;
@@ -1684,35 +1872,45 @@ function paintMadeGround(camX, camY, { folder, back }) {
   const c1 = Math.floor((camX + VIEW_W) / FOREST_CHUNK), r1 = Math.floor((camY + VIEW_H) / FOREST_CHUNK);
   // One piece further round is fetched ahead of being needed.
   for (let r = Math.max(0, r0 - 1); r <= Math.min(rows - 1, r1 + 1); r++) for (let c = Math.max(0, c0 - 1); c <= Math.min(columns - 1, c1 + 1); c++) {
-    const chunk = forestChunk(folder, c, r), image = chunk.ready ?? chunk.plain;
+    const image = fittedNow(forestChunk(folder, c, r));
     if (c >= c0 && c <= c1 && r >= r0 && r <= r1 && image) ctx.drawImage(image, c * FOREST_CHUNK, r * FOREST_CHUNK, FOREST_CHUNK, FOREST_CHUNK);
   }
 }
 
-function paintForestLife(now, seen) {
+// Where the river's glints and the moving blades of grass are, worked out once for a map rather than for every tile of it every frame.
+let forestLife = { map: null };
+function forestLifeSpots() {
+  if (forestLife.map === MAP) return forestLife;
+  forestLife = { map: MAP, glints: [], blades: [] };
   for (let ty = 0; ty < HEIGHT; ty++) for (let tx = 0; tx < WIDTH; tx++) {
-    const tile = MAP[ty][tx];
-    const cx = isoX(tx, ty), cy = isoY(tx, ty);
-    if (!seen(cx, cy)) continue;
-    if (tile === "w") {
-      // Long soft glints drifting along the flow, fading in and out.
-      for (let i = 0; i < 2; i++) {
-        const s = noise(tx + i * 7, ty);
-        const along = ((now / (2600 + s * 1800) + s) % 1);
-        const glint = Math.sin(along * Math.PI) * 0.34;
-        ctx.fillStyle = `rgba(190, 228, 248, ${glint})`;
-        ctx.fillRect(cx - 12 + along * 18 + s * 6, cy + 5 + along * 9 + i * 3 + s * 3, 3 + s * 3, 0.5);
-      }
-    } else if (tile === "g" && noise(tx, ty + 30) > 0.62) {
-      // A few blades leaning in the same slow wind as the trees.
-      const lean = Math.sin(now / 2200 + tx * 1.7 + ty * 0.9) * 0.9;
-      const x = cx - 4 + noise(tx, ty + 31) * 9, y = cy + 5 + noise(tx + 31, ty) * 5;
-      ctx.fillStyle = "#4a8f49";
-      ctx.fillRect(x, y - 1.5, 0.5, 2);
-      ctx.fillStyle = "#a4d67a";
-      ctx.fillRect(x + lean * 0.5, y - 3, 0.5, 1.75);
+    const tile = MAP[ty][tx], cx = isoX(tx, ty), cy = isoY(tx, ty);
+    if (tile === "w") forestLife.glints.push({ cx, cy, own: [0, 1].map((i) => noise(tx + i * 7, ty)) });
+    else if (tile === "g" && noise(tx, ty + 30) > 0.62) {
+      forestLife.blades.push({ cx, cy, x: cx - 4 + noise(tx, ty + 31) * 9, y: cy + 5 + noise(tx + 31, ty) * 5, time: tx * 1.7 + ty * 0.9 });
     }
   }
+  return forestLife;
+}
+function paintForestLife(now, seen) {
+  const { glints, blades } = forestLifeSpots();
+  // Long soft glints drifting along the flow, fading in and out.
+  ctx.fillStyle = "#bee4f8";
+  for (const { cx, cy, own } of glints) {
+    if (!seen(cx, cy)) continue;
+    for (let i = 0; i < 2; i++) {
+      const s = own[i];
+      const along = ((now / (2600 + s * 1800) + s) % 1);
+      ctx.globalAlpha = Math.sin(along * Math.PI) * 0.34;
+      ctx.fillRect(cx - 12 + along * 18 + s * 6, cy + 5 + along * 9 + i * 3 + s * 3, 3 + s * 3, 0.5);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // A few blades leaning in the same slow wind as the trees.
+  const inView = blades.filter(({ cx, cy }) => seen(cx, cy));
+  ctx.fillStyle = "#4a8f49";
+  for (const { x, y } of inView) ctx.fillRect(x, y - 1.5, 0.5, 2);
+  ctx.fillStyle = "#a4d67a";
+  for (const { x, y, time } of inView) ctx.fillRect(x + Math.sin(now / 2200 + time) * 0.45, y - 3, 0.5, 1.75);
 }
 
 // With #fps on the address, how many pictures a second are being drawn, for trying out how fast the game runs.
@@ -1817,6 +2015,7 @@ function drawWorldNow(now) {
     // Whoever sits leans against the back, and it's in front of them, as it's nearer. In a lesson every chair has someone.
     scene.push({ d: chair.x + chair.y + (chair === me.sittingOn || theme?.lesson ? 0.2 : 0.01), box: chairBox, paint: () => drawChairBack(chair) });
   }
+  const lookedFor = placeName === "forest" ? objects.map((o) => [o.x + o.y + 1, isoX(o.x + 0.5, o.y + 0.5), isoY(o.x + 0.5, o.y + 0.5)]) : [];
   for (const t of treeMap) {
     // Only what can reach the view, with room for its lean. Tall trees were too many of those to draw just in case.
     if (t.block ? !seen(t.x, t.y, 70) : t.x + t.image.width / 2 + 3 < camX || t.x - t.image.width / 2 - 3 > camX + VIEW_W || t.y + 4 < camY || t.y - t.image.height > camY + VIEW_H) continue;
@@ -1825,18 +2024,14 @@ function drawWorldNow(now) {
     // Not in the store: there a shelf, a crate or a sign in front of the character stays solid and hides them, as it would (user, 2026-11-09).
     const covers = placeName !== "store" && !"CMETHXZD".includes(MAP[t.ty]?.[t.tx]) && t.mx + t.my > me.x + me.y && footX + 8 > left && footX - 8 < left + t.image.width && footY > top && footY - 30 < t.y;
     // In the forest, an animal behind a tree shows through it too, as there it's what's being looked for.
-    const hidesThing = placeName === "forest" && !t.block && objects.some((o) => {
-      if (o.x + 0.5 + o.y + 0.5 >= t.mx + t.my) return false;
-      const ox = isoX(o.x + 0.5, o.y + 0.5), oy = isoY(o.x + 0.5, o.y + 0.5);
-      return ox + 8 > left && ox - 8 < left + t.image.width && oy > top && oy - 16 < t.y;
-    });
-    if (t.image.fine?.complete === false) continue; // a tree's picture still loading; a doubled block's is a canvas, ready at once
+    const hidesThing = !t.block && lookedFor.some(([depth, ox, oy]) => depth < t.mx + t.my && ox + 8 > left && ox - 8 < left + t.image.width && oy > top && oy - 16 < t.y);
+    if (t.image.fine && !fittedFine(t.image)) continue; // a tree's picture still loading; a doubled block's is a canvas, ready at once
     const madeBox = t.made && [t.x - 16 + t.made[4] / 4, t.y - 62 + t.made[5] / 4, t.x - 16 + (t.made[4] + t.made[2]) / 4, t.y - 62 + (t.made[5] + t.made[3]) / 4];
     (t.made ? madeTilesNow : scene).push({ d: t.mx + t.my, box: madeBox, paint: () => {
       if (covers || hidesThing) ctx.globalAlpha = placeName === "forest" ? 0.1 : placeName === "store" ? 0.3 : 0.5;
       ctx.lit = false; // trees and fixtures have their light painted in already
       if (t.made) {
-        const { ready, plain } = madeSheet(), sheet = ready ?? plain, scale = ready ? CANVAS_DETAIL / 4 : 1;
+        const { sheet, scale } = madeSheetNow();
         const [sx, sy, w, h, ox, oy] = t.made;
         ctx.lit = false;
         if (sheet) ctx.drawImage(sheet, sx * scale, sy * scale, w * scale, h * scale, t.x - 16 + ox / 4, t.y + 2 - 64 + oy / 4, w / 4, h / 4);
@@ -1868,12 +2063,12 @@ function drawWorldNow(now) {
   if (placeName === "forest") {
     const church = FOREST_CHURCH;
     forestChurchImage = churchPicture(forestChurchImage, "art/forest/church.png");
-    const churchNow = forestChurchImage.ready ?? forestChurchImage.plain;
+    const churchNow = fittedNow(forestChurchImage);
     const middleX = (church.x0 + church.x1) / 2, middleY = (church.y0 + church.y1) / 2;
     const left = isoX(middleX, middleY) - church.ax, top = isoY(middleX, middleY) - church.ay;
     if (churchNow && seen(left + church.w / 2, top + church.h / 2, 240)) {
       forestFenceImage = churchPicture(forestFenceImage, "art/forest/church-fence.png");
-      const fenceNow = forestFenceImage.ready ?? forestFenceImage.plain;
+      const fenceNow = fittedNow(forestFenceImage);
       const inYard = me.x < church.x1 && me.y < church.y1;
       // In the open part of the yard, by the gable and in the corner between the arms, the character is in front of the church.
       const behind = inYard && !(me.x >= 56 || (me.x >= 54 && me.y >= 33));
@@ -2045,7 +2240,8 @@ function drawWorldNow(now) {
       if (thing.turns) paintTurning(`${thing.sprite}-${thing.carrying}`, thing.facing, thing.frame, cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
       else paintImage(modelImage(thing.sprite, thing.facing, thing.frame, thing.facing, thing.carrying), cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
       const carried = carriedImage(thing.sprite, thing.facing, thing.frame, thing.carrying);
-      if (carried) paintImage(carried, cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
+      const { steps: [firstStep] = [], bob = [] } = (carried && window.MAHTTE_ANIMALS[bakedName(thing.sprite)]?.walk) || {};
+      if (carried) paintImage(carried, cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y - (bob[thing.frame - firstStep] ?? 0)); // rising and sinking with the steps
       ctx.globalAlpha = 1;
     }});
   }

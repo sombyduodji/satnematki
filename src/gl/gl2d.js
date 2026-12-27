@@ -9,7 +9,9 @@
 //
 // Only the store is lit for now, from art/store/light.png (tools/make_store_light.py). Everything else just draws as it did.
 (function () {
-  const PAGE = 2048; // atlas page size
+  // Atlas page size. The ground comes in pieces of 256, 384 or 512 pixels, and with the empty texels round them 8, 5 or 4 fill a row of this
+  // to the edge; of 2048, a row held 7, 5 or 3.
+  let PAGE = 2080;
   const PAD = 2; // empty texels round each picture
   const WHOLE_MOST = 1024; // a picture larger than this either way is packed piece by piece, as it's drawn
   const FLOATS = 18; // per vertex: pos 2, uv 2, clamp rect 4, colour 4, foot 2, layer 1, mode 1, extra 2
@@ -74,7 +76,7 @@
       this.texture = null;
       this.generation = 0; // when it was last emptied: older entries are stale
       this.uploads = 0;
-      this.grow(4);
+      this.grow(2);
       this.scratch = document.createElement("canvas");
       this.scratchG = this.scratch.getContext("2d", { willReadFrequently: true });
     }
@@ -117,6 +119,14 @@
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); // WebGL refuses it for plain bytes, as after another upload
         this.put(this.white, 4, 4, new Uint8Array(64).fill(255));
       }
+    }
+
+    // Empties it all, into a texture of this many pages: as a place opens, what the one before it left here isn't drawn again.
+    restart(layers) {
+      this.gl.deleteTexture(this.texture);
+      this.texture = this.white = null;
+      this.generation++;
+      this.grow(Math.min(this.mostLayers, layers));
     }
 
     // Puts a picture's pixels where place() made room, in the texture bound now.
@@ -476,7 +486,8 @@
       this.slowReadBack = /mali|immortalis/i.test(gpuName(gl));
       this.slowLight = /powervr/i.test(gpuName(gl)); // see CALM_MS in src/gl/post.js
       const most = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS);
-      this.atlas = new Atlas(gl, Math.min(8, most)); // at most 128 MB; when it fills, it empties and packs again
+      PAGE = Math.min(PAGE, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      this.atlas = new Atlas(gl, Math.min(8, most)); // at most 138 MB; when it fills, it empties and packs again
       this.entries = new WeakMap(); // source → { generation, version, whole entry, or pieces }
       this.atlasRef = { atlas: this.atlas, get texture() { return this.atlas.texture; }, w: PAGE, h: PAGE };
       this.maxSingle = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
@@ -578,6 +589,14 @@
 
     // The light of a place, or null for none: its map's details from art/<place>/light.js and the map's picture.
     useLight(info, src) { this.post.useLight(info, src); }
+
+    // As a place opens or its pictures change size: everything drawn from now on is sent anew, and the rest takes no more memory.
+    freshPictures(pages) {
+      this.flush();
+      this.atlas.restart(pages);
+      for (const single of this.singles) single.free();
+      this.singles.clear();
+    }
 
     begin() {
       if (this.inFrame) return;
@@ -865,6 +884,30 @@
         record.pieces.set(key, piece);
       }
       return piece;
+    }
+
+    // A picture in bands from the top down, each moved sideways by its own shift, as a tree in the wind: [from, to, shift], in the units
+    // of w and h. The same as a drawImage() for each, with the picture looked up only once.
+    drawBands(source, x, y, w, h, bands) {
+      const m = this.state.m, wide = source.naturalWidth || source.width, high = source.naturalHeight || source.height;
+      if (!wide || !high) return;
+      const fx = wide / w, fy = high / h;
+      if (m[1] || m[2] || this.state.clip || this.casting || this.shadowPaint !== null || this.rimNext || wide > WHOLE_MOST || high > WHOLE_MOST) {
+        for (const [from, to, shift] of bands) this.drawImage(source, 0, from * fy, wide, (to - from) * fy, x + shift, y + from, w, to - from);
+        return;
+      }
+      this.begin();
+      const entry = this.entryFor(source, 0, 0, wide, high);
+      if (!entry) return;
+      const rect = [entry.ax, entry.ay, entry.ax + entry.w, entry.ay + entry.h], alpha = this.state.alpha, colour = [1, 1, 1, alpha], mode = this.lit ? MODE.LIT : MODE.BAKED;
+      const u0 = entry.ax, u1 = entry.ax + entry.w, left = x + entry.sx / fx, right = left + entry.w / fx;
+      for (const [from, to, shift] of bands) {
+        const cy0 = Math.max(from * fy, entry.sy), cy1 = Math.min(to * fy, entry.sy + entry.h);
+        if (cy1 <= cy0) continue;
+        const x0 = m[0] * (left + shift) + m[4], x1 = m[0] * (right + shift) + m[4], y0 = m[3] * (y + cy0 / fy) + m[5], y1 = m[3] * (y + cy1 / fy) + m[5];
+        const v0 = entry.ay + cy0 - entry.sy, v1 = entry.ay + cy1 - entry.sy;
+        this.quad([x0, y0, x1, y0, x1, y1, x0, y1], [u0, v0, u1, v0, u1, v1, u0, v1], rect, entry.tex, entry.layer, colour, mode, [(x0 + x1) / 2, y1]);
+      }
     }
 
     drawImage(source, a, b, c, d, e, f, g, h) {

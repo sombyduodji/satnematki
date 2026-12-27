@@ -102,7 +102,7 @@ function graphicsChoices() {
   return choices;
 }
 
-function openPause() {
+function openPause(tap) { // tap: the click on ⏸ that opened it
   if (pauseOpen() || !canPause()) return;
   const t = pauseText();
   pauseWasPaused = paused;
@@ -134,6 +134,11 @@ function openPause() {
   });
   panel.querySelector(".to-menu").addEventListener("click", () => showPlaces());
   page.addEventListener("click", (event) => event.target === page && closePause(true));
+  // The second tap of a double tap on the ⏸ that opened it does nothing: it fell beside the panel, which closes it, and on a small phone on its
+  // buttons. Told by its place, so that a button pressed quickly works, and by when it was tapped, as a slow phone gets to it late.
+  if (tap) page.addEventListener("click", (event) => {
+    if (event.detail && event.timeStamp - tap.timeStamp < 500 && Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) < 40) event.stopPropagation();
+  }, true);
   panel.querySelector(".resume").focus();
 }
 
@@ -159,7 +164,7 @@ function closePause(resume = false) {
   button.setAttribute("aria-label", pauseText().open);
   button.addEventListener("click", (event) => {
     event.currentTarget.blur();
-    openPause();
+    openPause(event);
   });
   corner.prepend(button);
 })();

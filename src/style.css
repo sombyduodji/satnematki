@@ -841,15 +841,19 @@ body.touch-ui:not(.menu) #touch-controls { display: block; position: absolute; i
 #t-crouch.on { border-color: #f7c919; background: rgba(247, 201, 25, 0.45); }
 body.seated #t-jump, body.seated #t-crouch, body.seated #stick-zone { display: none; }
 /* The top bar beside the "?", leaving room for the corner, in one compact row. */
-body.touch-ui:not(.menu) #prompt.quest { justify-self: start; max-width: calc(100% - 300px) !important; margin-left: 62px; gap: 10px; padding: 4px 12px 4px 4px; }
+body.touch-ui:not(.menu) #prompt.quest { justify-self: start; max-width: calc(100% - 240px) !important; margin-left: 62px; gap: 10px; padding: 4px 12px 4px 4px; }
 body.touch-ui #prompt.quest .badge { width: 44px; height: 44px; font-size: 18px; }
 body.touch-ui #prompt.quest .badge canvas { max-width: 34px; max-height: 30px; }
 body.touch-ui #prompt.quest .ask { flex: 1 1 auto; min-width: 90px; }
-body.touch-ui #prompt.quest .target { font-size: 26px; }
+body.touch-ui #prompt.quest .target { font-size: 26px; white-space: nowrap; }
 body.touch-ui #prompt.quest .ask b { font-size: 15px; }
 body.touch-ui #prompt.quest .slots { flex-wrap: nowrap; gap: 3px; }
 body.touch-ui #prompt.quest .slot { flex: none; width: 20px; height: 20px; }
 body.touch-ui #prompt.quest .slot canvas { max-width: 16px; max-height: 14px; }
+/* On a small phone the words' slots go in two rows, and on the smallest the word is smaller: a long word ran under the slots. One that
+   still doesn't fit is made smaller by fitAim(). */
+@media (max-width: 760px) { body.touch-ui #prompt.quest .slots { display: grid; grid-template-rows: 20px 20px; grid-auto-flow: column; } }
+@media (max-width: 600px) { body.touch-ui #prompt.quest .target { font-size: 16px; } }
 body.touch-ui:not(.menu) .paper-list { font-size: 20px; line-height: 1.12; padding: 8px 14px 10px; columns: 2; column-gap: 18px; }
 body.touch-ui:not(.menu) .paper-list li { break-inside: avoid; }
 body.touch-ui:not(.menu) .paper-list small, body.touch-ui:not(.menu) .paper-list li[data-left]::after { font-size: 15px; }

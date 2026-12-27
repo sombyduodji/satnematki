@@ -241,6 +241,55 @@ def hop_of(frame):
     return (frame - HOP_FROM + 0.5) / HOP_FRAMES if HOP_FROM <= frame < HOP_FROM + HOP_FRAMES else None
 
 
+# The poses in between, for the animals in SOFT, so that they don't jump from one to the next. Turning: a quarter of the way to the next row's
+# side each. The head on its way down. The first step, from standing to the walk's picture at SOFT_AT, and the last ones, from there to standing.
+SOFT = set()  # every four-legged animal that walks: filled in below, with PACES
+TURN_FROM, HEAD_FROM, START_FROM, STOP_FROM = 14, 17, 20, 24
+TURN_FRAMES, HEAD_FRAMES, START_FRAMES, STOP_FRAMES = 3, 2, 2, 3
+SOFT_FRAMES = tuple(first + i for first, count in ((TURN_FROM, TURN_FRAMES), (HEAD_FROM, HEAD_FRAMES), (START_FROM, START_FRAMES), (STOP_FROM, STOP_FRAMES)) for i in range(count))
+SOFT_AT = 0.5  # how far round the walk: the second hind foot has just come down in front
+
+
+def soft_lengths(name):
+    """How far the animal goes in its first step and in its last ones."""
+    walk = PACES[name]["walk"]
+    return -paces(name, WALK_FROM + round(SOFT_AT * walk["frames"]))[2][0], walk["reach"]
+
+
+def swung(t, begin, end, start, land, high):
+    """A foot that's lifted at begin, from start, and put down at end, at land."""
+    t = np.clip((t - begin) / (end - begin), 0, 1)
+    return start + (land - start) * (1 - np.cos(np.pi * t)) / 2, high * np.sin(np.pi * t)
+
+
+def soft_feet(name, frame):
+    """Where the feet are in a turn, a first step or the last ones, as in paces()."""
+    if TURN_FROM <= frame < TURN_FROM + TURN_FRAMES:  # two feet at a time are lifted and put down in their new places
+        high = PACES[name]["walk"]["high"] * 0.6
+        return {0: [(0, high), (0, 0), (0, 0), (0, high)], 1: [(0, 0)] * 4, 2: [(0, 0), (0, high), (0, high), (0, 0)]}[frame - TURN_FROM]
+    walk = PACES[name]["walk"]
+    high = walk["high"]
+    whole = paces(name, WALK_FROM + round(SOFT_AT * walk["frames"]))
+    first, last = soft_lengths(name)
+    if START_FROM <= frame < START_FROM + START_FRAMES:
+        t = (frame - START_FROM + 1) / (START_FRAMES + 1)
+        gone = -first * t  # a foot that stays on the ground
+        return [swung(t, 0.1, 1, 0, whole[0][0], high * 0.5), (gone, whole[1][1] * max(0, t * 3 - 2)), (gone, 0), swung(t, 0, 1, 0, whole[3][0], high)]
+    if STOP_FROM <= frame < STOP_FROM + STOP_FRAMES:
+        t = (frame - STOP_FROM + 1) / (STOP_FRAMES + 1)
+        left = lambda at: last * (1 - at)  # where a foot that's put down then is, to end up in its place
+        def steps(foot, begin, end):
+            if t >= end:
+                return left(t), 0
+            if t <= begin:
+                return whole[foot][0] - last * t, 0
+            return swung(t, begin, end, whole[foot][0] - last * begin, left(end), high * 0.8)
+        # One fore foot is in the air already; then the hind foot behind, and the other fore foot last.
+        over = swung(t, 0, 0.4, whole[1][0], left(0.4), high * 0.8) if t < 0.4 else (left(t), 0)
+        return [steps(0, 0.5, 0.95), over, steps(2, 0.2, 0.7), (left(t), 0)]
+    return None
+
+
 def tail_swing(frame, size):
     """How far a tail is to the side: from side to side in a walk, and in a swish while standing (8 and 9, or a dog's 5 and 6)."""
     if FRAME["feet"] and frame < RUN_FROM:  # behind the hind feet: where one is, less where the other is
@@ -2251,14 +2300,14 @@ def asleep(name, make):
     return parts + closing
 
 
-def grazing(name, make):
-    """The head down to eat or to sniff at the ground."""
+def grazing(name, make, much=1):
+    """The head down to eat or to sniff at the ground, or much of the way there."""
     pose = POSES[name]
     neck = np.array(pose["neck"], float)
     parts = []
     for field, paint in make(0):
         if is_head(pose, centre_of(field)) and pose["graze"]:
-            parts.append(moved(field, paint, lambda p: turned_x(p, neck, pose["graze"])))
+            parts.append(moved(field, paint, lambda p: turned_x(p, neck, pose["graze"] * much)))
         else:
             parts.append((field, paint))
     return parts
@@ -2348,13 +2397,15 @@ def stepping(name, make):
 
 def mammal(name, make):
     def made(frame):
-        FRAME["feet"] = paces(name, frame)
+        FRAME["feet"] = paces(name, frame) or (soft_feet(name, frame) if name in SOFT else None)
         if pace_of(name, frame):
             return pacing(name, make, frame)
         if frame == 12:
             return asleep(name, make)
         if frame == 13:
             return grazing(name, make)
+        if HEAD_FROM <= frame < HEAD_FROM + HEAD_FRAMES:
+            return grazing(name, make, (frame - HEAD_FROM + 1) / (HEAD_FRAMES + 1))
         return make(frame)
     return made
 
@@ -2415,6 +2466,9 @@ for name, kinds in PACES.items():
     if "run" not in kinds:
         make = stepping(name, make)
     ANIMALS[name] = (make, (*frames, *(first + i for kind, first in (("walk", WALK_FROM), ("run", RUN_FROM)) if kind in kinds for i in range(kinds[kind]["frames"]))))
+SOFT.update(name for name, kinds in PACES.items() if "run" in kinds)
+for name in SOFT:
+    ANIMALS[name] = (ANIMALS[name][0], (*ANIMALS[name][1], *SOFT_FRAMES))
 for name, size in SIZES.items():
     ANIMALS[name] = (larger(ANIMALS[name][0], size), ANIMALS[name][1])
 for name, make in FOOD_MODELS.items():
@@ -2535,6 +2589,9 @@ def make_pictures(spec):
         if name in TURNING:  # a quarter of the way round to a row
             a = (row + column / len(frames)) * np.pi / 2
             facing = (np.sin(a), np.cos(a))
+        elif name in SOFT and TURN_FROM <= frames[column] < TURN_FROM + TURN_FRAMES:
+            a = (row + (frames[column] - TURN_FROM + 1) / (TURN_FRAMES + 1)) * np.pi / 2
+            facing = (np.sin(a), np.cos(a))
         pictures.append(render(parts, facing, boxes))
     return name, column, pictures
 
@@ -2597,6 +2654,9 @@ def main():
             if kind in PACES.get(name, {}):
                 pace = PACES[name][kind]
                 sizes[name][kind] = [first, pace["frames"], round(pace_length(pace) * SCALES.get(name, 1), 2)]
+        if name in SOFT:  # the first picture of each, how many, and how far it goes in them
+            first, last = (round(length * SCALES.get(name, 1), 2) for length in soft_lengths(name))
+            sizes[name]["soft"] = {"turn": [TURN_FROM, TURN_FRAMES], "head": [HEAD_FROM, HEAD_FRAMES], "start": [START_FROM, START_FRAMES, first], "stop": [STOP_FROM, STOP_FRAMES, last], "at": SOFT_AT}
         if HOP_FROM in frames:
             sizes[name]["hop"] = [HOP_FROM, HOP_FRAMES]
     # People are made by tools/make_mahtte.py, into the same list.

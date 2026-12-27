@@ -540,7 +540,7 @@ def leg_from(hip, knee, ankle, colour, foot_z, foot_y):
     x = hip[0]
     if look.get("dress"):
         # Trousers and winter shoes.
-        return [tube(hip, knee, 1.95, 1.65, colour), tube(knee, ankle, 1.65, 1.5, colour), ball((x, foot_y + 0.75, foot_z + 1.05), (1.75, 2.6, 1.15), "shoe")]
+        return [tube(hip, knee, 1.95, 1.65, colour), tube(knee, ankle, 1.65, 1.5, colour), ball((ankle[0], foot_y + 0.75, foot_z + 1.05), (1.75, 2.6, 1.15), "shoe")]
     def band(p):
         z = p[:, 2] - ankle[2]
         out = np.full(len(p), M[colour])
@@ -558,13 +558,17 @@ def leg_from(hip, knee, ankle, colour, foot_z, foot_y):
 
 # ------------------------------------------------------------------ one frame
 def model(facing, *, up=0, left=(0, 0), right=(0, 0), swing=0, blink=False, hop=0, sway=0, arms_up=False, flare=0, lift=0, squat=0,
-          sitting=False, pat=0, bend=0, reach=0, reach_x=6, seated=False, kick=0, hand_up=0, chair=None, ahead=False):
+          sitting=False, pat=0, bend=0, reach=0, reach_x=6, seated=False, kick=0, hand_up=0, chair=None, ahead=False, step=None):
     """All of it, facing +y. left and right are (lift, shift) for the feet. up raises the upper body and squat lowers it. pat: a hand
     brushing the gákti, negative on the left, positive on the right, 2 being further along its stroke. bend: the head dips, looking
     down. reach: an arm held out to the front, how low the hand has come in its stroke, negative being above the shoulder; reach_x
     is how far out. seated: on a chair seen from behind, kick swinging the shins and hand_up raising an arm. chair: on a chair seen
-    from the side, swinging the lower legs by this much. ahead: both arms reaching past the head, for a slide on the tummy."""
-    yaw = np.radians(YAW[facing])
+    from the side, swinging the lower legs by this much. ahead: both arms reaching past the head, for a slide on the tummy.
+    step: how far through a round of a walk with real steps, 0 to 1. One with that has its left hand still, for what it carries."""
+    yaw = np.radians(YAW.get(facing, facing))
+    if step is not None:
+        feet, up = stepping(facing, step)
+        swing = -feet[0][1] / 2.6
     # The screen's x, in the model's space: cloth and hair trail along it.
     world_x = (np.cos(yaw), np.sin(yaw), 0)
     w = look.get("w", 1)
@@ -591,6 +595,13 @@ def model(facing, *, up=0, left=(0, 0), right=(0, 0), swing=0, blink=False, hop=
             knee = (x, 6.4, belt - 1.2)
             ankle_y = 7 + shift * 1.1
             shapes += leg_from((x, 0, belt - 1), knee, (x, ankle_y, 3.4), colour, 1.2, ankle_y)
+    elif step is not None:
+        for x, (aside, along, rise, knee) in zip((-2.2 * w, 2.2 * w), feet):
+            hip, bend_at, ankle = (x, 0, belt - 1), (x + aside * 0.5, along * 0.5 + knee, (belt - 1 + rise + 2.1) / 2), (x + aside, along, rise + 2.1)
+            if look.get("skirt"):  # only what shows under it, or the thigh comes through at the waist
+                hip = (x + aside * 0.5, along * 0.5 + knee * 0.5, max(belt * 0.42, 2) - 0.8)
+                bend_at = tuple((np.array(hip) + np.array(ankle)) / 2 + (0, knee * 0.3, 0))
+            shapes += leg_from(hip, bend_at, ankle, colour, rise, along)
     elif sitting:
         for x in (-2.6, 2.6):
             shapes += leg_from((x, 0, belt - 1), (x, 4.5, 2.4), (x, 7.5, 2.1), colour, 0, 7.5)
@@ -620,7 +631,8 @@ def model(facing, *, up=0, left=(0, 0), right=(0, 0), swing=0, blink=False, hop=
                 for i, band in enumerate(look.get("bands", ())):
                     out[(p[:, 2] > hem + 0.9 + i * 0.6) & (p[:, 2] < hem + 1.5 + i * 0.6)] = M[band]
                 return out
-            shapes.append(tube((0, 0, belt - 2.4), (0, 0, hem), 3.1, 4.7, lower, wide=1.28 * w, floor=hem))
+            open_out = 4.7 if step is None else 4.7 + max(abs(foot[1]) for foot in feet) * 0.25  # a step opens it
+            shapes.append(tube((0, 0, belt - 2.4), (0, 0, hem), 3.1, open_out, lower, wide=1.28 * w, floor=hem))
         if dress in ("anorak", "parka"):
             shapes.append(ball((0, -3.5, collar + 0.1), (3.6, 2, 2.1), "top"))
             if dress == "parka":
@@ -674,7 +686,7 @@ def model(facing, *, up=0, left=(0, 0), right=(0, 0), swing=0, blink=False, hop=
     # The arms.
     shoulder = collar - 1.6
     hands = []
-    for side, swung in ((-1, swing), (1, -swing)):
+    for side, swung in ((-1, swing), (1, -swing if step is None else 0)):
         at = (side * 5.2 * w, 0, shoulder)
         if ahead:
             hand = (side * 3.2, 1.8, shoulder + 7)
@@ -1067,6 +1079,45 @@ def make_classmate(name):
 # --------------------------------------------------------------- everyone else
 # The store's people and the teachers, from the looks in src/models.js, made into art/animals/ for the game's model pictures: four directions, standing, reaching
 # and walking. Grown-ups get longer bodies and smaller heads than the children. Generic, for the user to check.
+# Walks with real steps, for those in STROLLERS: how far a foot goes is worked out from the map's tiles, so that it stays where it's put.
+# They're drawn from all four sides, not two and their mirror images, so that a basket stays in the same hand.
+STROLLERS = ("grandpa", "grandma", "bald", "bearded", "tall", "midwoman", "midman", "youngman", "youngwoman", "teen", "girl", "boy",
+             "stocker", "porter_woman", "cashier_man", "porter_young")
+STEP_FROM, STEP_FRAMES, PERSON_TURN_FROM, PERSON_TURNS = 30, 12, 44, 3
+ROW_YAWS = (-YAW["se"], YAW["se"], YAW["ne"], 360 - YAW["ne"])  # facing +y, +x, -y and -x on the map
+TILE_PX = (16, 8)  # one tile along the map, on the screen
+
+
+def steps_per_tile():
+    return 2 if look["k"] >= 0.9 and not look.get("skirt") else 3  # children take shorter ones, and someone in a skirt
+
+
+def stepping(yaw, t):
+    """Both feet as (aside, along, up, how far the knee bends forward), the left one landing at 0 and the right one at 0.5, and how far
+    the body is raised. Halfway between, at 0.25 and 0.75, the feet are together, as when standing."""
+    row = ROW_YAWS.index(yaw)
+    right, near = (-1, 1, 1, -1)[row] * TILE_PX[0], (1, 1, -1, -1)[row] * TILE_PX[1] / np.sin(CAMERA_UP)
+    c, s = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+    aside, along = right * c - near * s, right * s + near * c  # a tile, in the model's space
+    reach = 0.5 / steps_per_tile()
+    feet = []
+    for at in (t % 1, (t + 0.5) % 1):
+        if at < 0.5:  # on the ground, going back under the body, and the heel rising at the end
+            k, rise = 1 - 4 * at, max(0, at - 0.42) * 9
+            knee = 0.8
+        else:
+            swung = (at - 0.5) * 2
+            k, rise = -np.cos(np.pi * swung), 0.7 * (1 - swung) + 1.7 * np.sin(np.pi * swung)
+            knee = 0.8 + 2 * np.sin(np.pi * min(1, swung * 1.15))
+        feet.append((aside * reach * k, along * reach * k, rise, knee))
+    return feet, bob(t)
+
+
+def bob(t):
+    """How far the body is raised, in steps that come to a whole quarter of a pixel on the screen, so that what's carried can follow."""
+    return -round((1 + np.cos(4 * np.pi * t)) * 0.6 * 4) / 4 / np.cos(CAMERA_UP)
+
+
 PERSON_FRAMES = (0, 3, 4, 20, 21, 22, 23)
 WRITING_FRAMES = (14, 15)  # a teacher's hand moving along the board with a pen, besides frame 3
 CELL = (120, 90)  # as in tools/make_animals.py
@@ -1137,9 +1188,12 @@ def in_cell(frame):
 
 
 def save_rows(name, frames, views):
-    """Rows for facing +y, +x, -y and -x, the first and last being the other two mirrored."""
-    se, ne = views["se"], views["ne"]
-    rows = [[np.flip(i, axis=1) for i in se], se, ne, [np.flip(i, axis=1) for i in ne]]
+    """Rows for facing +y, +x, -y and -x, the first and last being the other two mirrored unless there are pictures of all four."""
+    if "se" in views:
+        se, ne = views["se"], views["ne"]
+        rows = [[np.flip(i, axis=1) for i in se], se, ne, [np.flip(i, axis=1) for i in ne]]
+    else:
+        rows = [views[yaw] for yaw in ROW_YAWS]
     solid = np.any([image[:, :, 3] > 0 for row in rows for image in row], axis=0)
     ys, xs = np.nonzero(solid.any(axis=1))[0], np.nonzero(solid.any(axis=0))[0]
     if not len(ys):
@@ -1154,12 +1208,27 @@ def save_rows(name, frames, views):
     return name, {"frames": list(frames), "rows": 4, "x": x0, "y": y0, "w": w, "h": h}
 
 
+def turning(yaw):
+    """The poses on the way to facing as the next row does."""
+    to = ROW_YAWS[(ROW_YAWS.index(yaw) + 1) % 4]
+    return [F(yaw + ((to - yaw) % 360) * (i + 1) / (PERSON_TURNS + 1)) for i in range(PERSON_TURNS)]
+
+
 def make_person(name):
     b = person_looks()[name]
     dress_person(name, b)
     teacher = name.startswith("teacher")
     look["pen"] = teacher
     views = {}
+    if name in STROLLERS:
+        look["k"] = b["k"]
+        for yaw in ROW_YAWS:
+            specs = [F(yaw), F(yaw, reach=-3, reach_x=6), F(yaw, reach=3, reach_x=5)] + [F(yaw, step=i / STEP_FRAMES) for i in range(STEP_FRAMES)] + turning(yaw)
+            views[yaw] = [in_cell(render_frame(spec)[0]) for spec in specs]
+        frames = (0, 3, 4, *range(STEP_FROM, STEP_FROM + STEP_FRAMES), *range(PERSON_TURN_FROM, PERSON_TURN_FROM + PERSON_TURNS))
+        name, info = save_rows(f"person_{name}", frames, views)
+        rises = [round(bob(i / STEP_FRAMES) * np.cos(CAMERA_UP), 2) for i in range(STEP_FRAMES)]
+        return name, {**info, "walk": {"steps": [STEP_FROM, STEP_FRAMES], "turn": [PERSON_TURN_FROM, PERSON_TURNS], "perTile": steps_per_tile(), "bob": rises}}
     for view in ("se", "ne"):
         steps = walk(view)
         specs = [F(view), F(view, reach=-3, reach_x=6), F(view, reach=3, reach_x=5)] + [steps[i] for i in (0, 2, 4, 6)]
@@ -1175,6 +1244,9 @@ def make_carried(spec):
     goods = () if not isinstance(kind, int) else tuple(b["goods"][:kind])
     carry = ("basket" if isinstance(kind, int) else kind, goods, b["k"])
     dress_person(name, b, carry)
+    if name.replace("gear_", "") in STROLLERS:
+        views = {yaw: [in_cell(render_frame(spec)[0]) for spec in (F(yaw), *turning(yaw))] for yaw in ROW_YAWS}
+        return save_rows(f"carried_{name}-{kind}", (0, *range(PERSON_TURN_FROM, PERSON_TURN_FROM + PERSON_TURNS)), views)
     return save_rows(f"carried_{name}-{kind}", (0,), {view: [in_cell(render_frame(F(view))[0])] for view in ("se", "ne")})
 
 
@@ -1189,7 +1261,7 @@ def make_people(only=()):
     if only:
         people = [name for name in people if name in only]
         carried = [spec for spec in carried if spec[0] in only]
-    with ProcessPoolExecutor(max_workers=8) as pool:
+    with ProcessPoolExecutor(max_workers=14) as pool:
         made = dict(pool.map(make_person, people))
         made.update(pool.map(make_carried, carried))
     path = ROOT / "art/animals/animals.js"
