@@ -2418,7 +2418,7 @@ function showCard(word, right, count = 1) {
   const picture = document.createElement("canvas");
   // A picture still being made is empty for a moment: the card shows without it and it's drawn in as soon as it's there.
   const paint = (tries) => {
-    const image = pictureOf(word);
+    const image = word.number !== undefined ? menuPicture(word) : pictureOf(word); // a number's plain picture only holds its size
     if (image.width && image.height) {
       picture.width = image.width;
       picture.height = image.height;
@@ -5584,7 +5584,7 @@ function sitOn(chair, now) {
 }
 
 function sitAtChair(chair, repeat) {
-  if (repeat || me.sittingOn || me.slideAt !== null || me.restAt !== null || me.knockedAt !== null) return;
+  if (repeat || me.jumpedAt !== null || me.sittingOn || me.slideAt !== null || me.restAt !== null || me.knockedAt !== null) return;
   sitOn(chair, performance.now());
 }
 
@@ -5751,8 +5751,8 @@ function moveCharacter(dt, now) {
     mx = wayX;
     my = wayY;
   }
-  // Tapped a desk: sit down on arriving at its chair.
-  if (me.sitWhenThere && !paused) {
+  // Tapped a desk: sit down on arriving at its chair, after landing if in a jump: sat down in the air, they stayed up there.
+  if (me.sitWhenThere && !paused && me.jumpedAt === null) {
     if (Math.hypot(me.sitWhenThere.x - me.x, me.sitWhenThere.y - me.y) < SIT.reach) {
       sitOn(me.sitWhenThere, now);
       me.moving = false;
@@ -5896,7 +5896,7 @@ function frame(now) {
 }
 
 function jump() {
-  if (performance.now() < (me.heldUntil ?? 0) || paused || crouching || me.sittingOn || me.jumpedAt !== null || me.knockedAt !== null) return;
+  if (performance.now() < (me.heldUntil ?? 0) || paused || crouching || me.sittingOn || me.jumpedAt !== null || me.knockedAt !== null || me.slideAt !== null || me.restAt !== null) return;
   action = null;
   me.jumpedAt = performance.now();
   me.jumpWay = null;
