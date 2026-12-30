@@ -1052,8 +1052,7 @@ def set_ramp(material, tones):
     COLOURS[M[material]] = [[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in tones]
 
 
-def make_classmate(name):
-    """One classmate's sheet: the hand going up on the first row, sitting on the second."""
+def dress_classmate(name):
     who = CLASSMATES[name]
     look.clear()
     look.update(outfit=who["outfit"], gender=who["gender"], length=who["length"], dress=who.get("dress"), hat=who.get("hat", False))
@@ -1065,6 +1064,11 @@ def make_classmate(name):
     for material, key in (("top", "top"), ("trim", "trim"), ("legs", "legs"), ("shoe", "shoe"), ("hat", "hat_tone")):
         if key in who:
             set_ramp(material, who[key])
+
+
+def make_classmate(name):
+    """One classmate's sheet: the hand going up on the first row, sitting on the second."""
+    dress_classmate(name)
     rows = [[F("ne", seated=True, hand_up=hand) for hand in (1, 2, 3)], [F("ne", seated=True, kick=kick) for kick in (0, 1, 1, 0, 0, -1, -1)]]
     w, h = FW * DETAIL, FH * DETAIL
     sheet = np.zeros((h * len(rows), w * SEATED_COLUMNS, 4), np.uint8)

@@ -463,6 +463,10 @@ const WIPE_ORDER = [0, 1, 2, 3, 2, 3, 4, 5, 4, 5, 6, 7];
 const sheetCache = new Map();
 // Where the GPU draws the game it draws the player's character too, pose by pose (src/gl/live.js), and no sheet is loaded.
 const liveSheet = window.makeLiveSheet?.(ctx) ?? null;
+const people3d = window.makePeople3d?.(ctx) ?? null; // the store's people that are 3D models: src/gl/people3d.js
+const animals3d = window.makeAnimals3d?.(ctx) ?? null; // the animals that are 3D models: src/gl/animals3d.js
+const trees3d = window.makeTrees3d?.(ctx) ?? null; // and the forest's trees: src/gl/trees3d.js
+const NO_SOFT = new URLSearchParams(location.search).get("soft") === "0"; // to compare: only the sheets' own poses, as before
 let liveLook = "";
 
 function sheetFor({ outfit, gender, hair, length, eyes }) {
@@ -506,14 +510,21 @@ function frameOf(sheet, row, column, now = false) {
 }
 
 // The poses a round needs, drawn while it loads and its guide is read: standing, walking and running each way, jumping, falling and
-// sliding, and then standing and walking with the cloth swaying. The rest are drawn as they're needed.
+// sliding, and then those between two facings and with the cloth swaying. The rest are drawn as they're needed.
 function drawPosesAhead() {
   if (!sheetFor(look).live) return;
   const rows = [0, 1, 2, 3, 4, 5];
   for (let i = 0; i < 4; i++) rows.push(DIAGONAL_ROWS + i * 5 + 2);
   for (let i = 0; i < 5; i++) rows.push(RUN_ROWS + i * RUN_SWAYS + 3);
   rows.push(...new Set(Object.values(JUMP_ROWS)), FALL_ROW, SLIDE_ROW);
-  for (let row = SWAY_ROWS; row < DIAGONAL_ROWS + 20; row++) if (!rows.includes(row)) rows.push(row);
+  if (NO_SOFT) for (let row = SWAY_ROWS; row < DIAGONAL_ROWS + 20; row++) rows.push(row);
+  else {
+    // Standing, walking and running between the facings, then the walk with its cloth swinging. What's in between can use the nearest of these.
+    const steps = [0, 1, 2, 3, 4, 5, 6, 7], ways = [12, 24, 52, 84, 100, 115, 147, 163], of = (gait, turned, sway) => steps.map((step) => liveSheet.softSpec(gait, turned, step, sway, 0));
+    rows.push(ways.map((turned) => liveSheet.softSpec("stand", turned, 0, 0, 0)), ...ways.map((turned) => of("walk", turned, 0)));
+    for (const turned of [0, 36, 68, 130, 180]) for (const sway of [-1.5, 1.5]) rows.push(of("walk", turned, sway));
+    rows.push(...ways.map((turned) => of("run", turned, 0)));
+  }
   liveSheet.live.prepare(rows);
 }
 
@@ -600,8 +611,19 @@ function showGuideBox(html) {
   guideOpen.hidden = !folded;
 }
 const pictureCache = new Map();
+const NO_PICTURE_YET = Object.assign(document.createElement("canvas"), { width: 0, height: 0 });
 function pictureOf(word) {
   const key = `${word.sprite}/${word.colour || ""}/${word.number ?? ""}/${viewDetail}`;
+  // An animal made ahead has its sheet's own picture, not the rough shape that stands in for it: that's the same dog for the wolf, the
+  // lynx, the beaver and more. It comes from the cards' own file, and from its sheet if that can't be loaded; at first it may be empty.
+  const baked = ANIMALS.has(word.sprite) && bakedName(word.sprite, word.colour);
+  if (baked && window.MAHTTE_ANIMALS?.[baked]) {
+    const own = `${baked}/${viewDetail}/${CANVAS_DETAIL}`;
+    if (pictureCache.has(own)) return pictureCache.get(own);
+    const image = hasCard(baked) ? animalCard(baked, CANVAS_DETAIL) : bakedAnimal(baked, 0, word.sprite === "beaiveloddi" ? 42 : 0); // wings half raised
+    if (image) return pictureCache.set(own, croppedImage(image)).get(own);
+    return !hasCard(baked) && bakedFailed(baked) ? modelPicture(word.sprite, word.colour) : NO_PICTURE_YET;
+  }
   // One made ahead that hasn't loaded yet is only for now.
   if (window.MAHTTE_ANIMALS?.[word.sprite] && !bakedAnimal(word.sprite, 0, 0)) return modelPicture(word.sprite, word.colour);
   if (!pictureCache.has(key)) {
@@ -1033,7 +1055,10 @@ async function prepareRound(run, guide) {
   if (!(await newRound(run)) || run !== preparing) return;
   if (theme.camp) setupCamp();
   else camp = null;
-  if (theme.lesson) setupLesson();
+  if (theme.lesson) {
+    setupLesson();
+    if (people3d) animalsAhead = Promise.all([animalsAhead, ...everyoneInLesson(0).map(({ look }) => people3d.load(look))]);
+  }
   else lesson = null;
   showPrompt();
   // The round waits for OK.
@@ -1149,9 +1174,13 @@ async function newRound(run) {
   loudspeaker.wait = null; // till the basket is taken; one already speaking goes on
   const { find, extra } = theme.words();
   const picked = [...find, ...extra];
-  // The animals' sheets are asked for now, to load while their places are being found.
+  // The animals' sheets are asked for now, to load while their places are being found. Those that are 3D models need theirs only if the
+  // model doesn't load, and then buildAnimalsAhead asks for it.
   chooseDogBreed();
-  for (const word of picked) if (ANIMALS.has(word.sprite)) askForSheet(bakedName(word.sprite, word.colour));
+  for (const word of picked) {
+    const name = ANIMALS.has(word.sprite) && bakedName(word.sprite, word.colour);
+    if (name && !animals3d?.has(name)) askForSheet(name);
+  }
   for (let attempt = 0; attempt < PLACING_TRIES; attempt++) {
     const used = new Set();
     const placed = [];
@@ -1271,6 +1300,8 @@ function escapeText(text) {
 }
 
 // The round's progress at the top: a slot for each word, holding its picture once found, the next one ringed.
+// On a touch screen only the loudspeaker, as the words don't fit beside the other buttons.
+const hearAgainButton = () => `<button id="hear-again" aria-label="${TEXT.hearAgain}">🔊<span class="words"> ${TEXT.hearAgain}</span></button>`;
 function questSlots() {
   const slots = document.createElement("span");
   slots.className = "slots";
@@ -1354,7 +1385,7 @@ function showPrompt() {
   } else if (targets.length && audioOnly) {
     promptEl.className = "quest";
     promptEl.innerHTML = `<span class="ask"><small>${TEXT.listen}</small></span>
-      <button id="hear-again">🔊 ${TEXT.hearAgain}</button>`;
+      ${hearAgainButton()}`;
     promptEl.prepend(questBadge(null, "👂"));
     promptEl.append(questSlots());
     promptEl.querySelector("#hear-again").addEventListener("click", hearAgain);
@@ -1847,7 +1878,12 @@ function menuPicture(word) {
   // An animal made ahead in tools/make_animals.py is shown as it is in the world, not as the rough shape that stands in for it while
   // it loads: else the wolf, wolverine and lynx would all be the dog, and rye bread, crispbread and toast all plain bread.
   if (!menuPictures.has(key) && (ANIMALS.has(word.sprite) || BORROWED_SHAPES.has(word.sprite)) && word.sprite !== "beana" && window.MAHTTE_ANIMALS?.[word.sprite]) {
-    const sheet = openSheet(word.sprite);
+    const card = hasCard(word.sprite);
+    if (card) {
+      const image = animalCard(word.sprite, MENU_DETAIL);
+      if (image) return menuPictures.set(key, image).get(key);
+    }
+    const sheet = !card && openSheet(word.sprite);
     if (!sheet) return Object.assign(document.createElement("canvas"), { width: 1, height: 1 }); // still loading
     const [x, y, w, h] = sheetCell(window.MAHTTE_ANIMALS[word.sprite], 0, 0);
     const c = document.createElement("canvas");
@@ -1884,7 +1920,12 @@ function menuCanvas(word, canvasEl = document.createElement("canvas")) {
     canvasEl.getContext("2d").drawImage(image, 0, 0);
     return image.width > 1;
   };
-  if (!paint() && bakedSheets.has(word.sprite)) bakedSheets.get(word.sprite).addEventListener("load", paint, { once: true });
+  if (paint()) return canvasEl;
+  const sheet = () => bakedSheets.get(word.sprite)?.addEventListener("load", paint, { once: true });
+  if (hasCard(bakedName(word.sprite))) {
+    animalCards.addEventListener("load", paint, { once: true });
+    animalCards.addEventListener("error", () => paint() || sheet(), { once: true }); // from its sheet then
+  } else sheet();
   return canvasEl;
 }
 
@@ -2630,7 +2671,7 @@ const PAT_HAND = { across: 8, low: 12, high: 18, inFront: 2, intoBody: 3, stepMs
 // The top of the animal's picture at a column a quarter of its width in from the given side.
 function patTarget(object, side, now) {
   const pose = animalPose(object, now);
-  const image = modelImage(object.word.sprite, pose.facing, pose.frame, pose.head, object.word.colour);
+  const image = animals3d?.canvas(object) ?? modelImage(object.word.sprite, pose.facing, pose.frame, pose.head, object.word.colour);
   const detail = image.detail ?? 1, seen = image.getContext ? image : Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
   if (seen !== image) seen.getContext("2d").drawImage(image, 0, 0);
   const { data } = seen.getContext("2d").getImageData(0, 0, image.width, image.height);
@@ -2745,6 +2786,82 @@ function clothSway(state, dir, walking, clock, most = 2) {
   const sway = state.x + (walking ? swing * (across ? CLOTH.swingAcross : CLOTH.swingAlong) : 0);
   const pixels = Math.max(-most, Math.min(most, Math.round(sway)));
   return dir === "left" ? -pixels : pixels;
+}
+
+// ------------------------------------------------------------------ between the poses
+// Drawn live, the character turns through the angles between two facings, and the cloth and the steps move in smaller parts than the sheets
+// have (softSpec in src/gl/live.js). Which of the sheets' poses it is stays decided in drawWorldNow; this only says what lies between.
+const TURNED = { S: 0, SE: 36, E: 68, NE: 130, N: 180, NW: -130, W: -68, SW: -36 }; // degrees from facing the viewer, as the model has them
+const LIMBER = {
+  turnMs: 42, // a turn is two thirds done in this
+  quickest: 1.1, // degrees in a millisecond, so that turning right round doesn't start with a jerk
+  snap: 5, // degrees left at which it's done
+  easeMs: 90, // the walk's swing dying down, and the cloth lifting and settling
+  whirl: 1.2, // how far out a turn throws the hem
+  aheadMs: [0, 17, 34, 51], // poses asked for ahead of time
+};
+const limber = { turned: 0, swing: 0, puff: 0, gait: null, on: false };
+const halfTurn = (degrees) => ((degrees + 540) % 360) - 180;
+
+const SEATED = { upMs: 260, downMs: 300, waveMs: 520, kickMs: 780, kickFar: 1.3, easeMs: 200 }; // as the classmates': HAND_UP and KICK in src/gl/people3d.js
+
+// Sitting: the hand goes up and the legs swing without a jump.
+function seatPose(now, dt) {
+  const since = now - me.sitAt, up = theme?.lesson && lesson ? lessonSeatFrame(now) !== null : false;
+  const swings = theme?.lesson ? !!lesson && lessonSeatColumn(now) > 0 : since > SIT.downMs && since < SIT.downMs + SIT.lookMs;
+  const step = (value, on, upMs, downMs) => Math.max(0, Math.min(1, value + (on ? dt / upMs : -dt / downMs)));
+  limber.hand = step(limber.hand ?? 0, up, SEATED.upMs, SEATED.downMs);
+  limber.legs = step(limber.legs ?? 0, swings, SEATED.easeMs, SEATED.easeMs);
+  limber.swung = limber.legs ? (limber.swung ?? 0) + dt : 0;
+  return LIMBER.aheadMs.map((ms) => {
+    const k = Math.max(0, Math.min(1, limber.hand + (up ? ms / SEATED.upMs : -ms / SEATED.downMs)));
+    return liveSheet.seatSpec(Math.sin(((limber.swung + ms) / SEATED.kickMs) * 2 * Math.PI) * SEATED.kickFar * limber.legs, k * k * (3 - 2 * k), Math.sin(((now + ms) / SEATED.waveMs) * 2 * Math.PI));
+  });
+}
+
+function softGait() {
+  if (me.sittingOn) return "seat";
+  if (me.slideAt !== null || me.restAt !== null || me.knockedAt !== null) return null;
+  if (me.running) return "run";
+  if (me.jumpedAt !== null) return "jump";
+  if (crouching && !action && (me.moving || me.facing !== "S")) return "crouch";
+  return action || crouching ? null : me.moving ? "walk" : "stand";
+}
+
+function moveSoftly(now, dt) {
+  const live = liveSheet?.live;
+  const gait = live && live.state !== "failed" && !NO_SOFT ? softGait() : null;
+  const target = TURNED[me.facing];
+  if (!gait || limber.gait === null) limber.turned = target; // got up, or was put here
+  const eased = (from, to, ms, over) => to + (from - to) * Math.exp(-ms / over);
+  const turnedIn = (ms) => {
+    const all = halfTurn(limber.turned - target), left = Math.max(Math.abs(all) * Math.exp(-ms / LIMBER.turnMs), Math.abs(all) - ms * LIMBER.quickest);
+    return left < LIMBER.snap ? target : halfTurn(target + Math.sign(all) * left);
+  };
+  const turning = Math.min(1, Math.abs(halfTurn(limber.turned - target)) / 60);
+  limber.turned = turnedIn(dt);
+  limber.swing = eased(limber.swing, me.moving ? 1 : 0, dt, LIMBER.easeMs);
+  if (limber.swing < 0.02) limber.swing = 0;
+  limber.puff = eased(limber.puff, Math.max(me.moving ? 0 : Math.min(1, Math.abs(cloth.y) / 0.9), turning * LIMBER.whirl), dt, LIMBER.easeMs / 2);
+  limber.gait = gait;
+  limber.on = false;
+  if (!gait) return;
+  sheetFor(look);
+  if (gait === "seat") {
+    limber.on = live.softly(seatPose(now, dt));
+    return;
+  }
+  const pace = me.running ? RUN.animation : crouching ? CROUCH_SPEED : 1;
+  const specs = LIMBER.aheadMs.map((ms) => {
+    const turned = turnedIn(ms), away = Math.abs(turned), clock = walkClock + (me.moving ? ms * pace : 0);
+    const along = Math.min(1, away / 36, (180 - away) / 50); // how much of the walk is sideways
+    const swing = Math.sin((clock / CLOTH.swingMs) * Math.PI * 2) * limber.swing * (CLOTH.swingAcross + (CLOTH.swingAlong - CLOTH.swingAcross) * along);
+    const sway = gait === "crouch" || gait === "jump" ? 0 : Math.max(-3, Math.min(3, cloth.x + cloth.vx * ms + swing));
+    const t = gait === "jump" ? Math.min(1, (now + ms - me.jumpedAt) / JUMP.ms) : 0;
+    const step = gait === "jump" ? Math.max(0, Math.min(2, (t - 0.2) / 0.3)) : me.moving ? (clock / WALK_FRAME_MS) % 8 : gait === "crouch" ? CROUCH_STILL_COLUMN : ((now + ms) / 210) % 8;
+    return liveSheet.softSpec(gait, away, step, turned < 0 ? -sway : sway, gait === "stand" || gait === "walk" ? limber.puff : 0, live.fine);
+  });
+  limber.on = live.softly(specs);
 }
 
 function poseRow(walking, dir, sway) {
@@ -3882,6 +3999,9 @@ function hopFrame(o, along) {
 // its head is, 0 to 1. a.walk is a walk on its way: went and all are in the models' measure, all made up of a first step, whole rounds of the
 // walk and the last steps, so that it always starts and ends with the same foot.
 const SOFT = { turnMs: 440, fleeTurnMs: 150, headMs: 420, slowest: 0.5, forRound: 8.45, quickest: 0.5, slowestBig: 1.2 }; // the times are for one whose walk's round is this long, a reindeer's: a mouse is quicker, a moose slower
+// One drawn as a 3D model faces just where it's going; the pictures only face four ways.
+const in3d = (o) => !!animals3d?.ready(bakedName(o.word.sprite, o.word.colour));
+const wayTowards = (o, dx, dy) => (in3d(o) ? (Math.atan2(dx, dy) / (Math.PI / 2) + 4) % 4 : facingTowards(dx, dy));
 const softPace = (o) => Math.min(SOFT.slowestBig, Math.max(SOFT.quickest, pacesOf(o).walk[2] / SOFT.forRound));
 const softOf = (o) => pacesOf(o)?.soft;
 
@@ -3904,7 +4024,8 @@ function turnTo(a, facing, dt, turnMs) {
 
 // Standing, it finishes a turn it was in or turns to greet the player, and its head goes down to eat now and then and comes up again.
 function softRest(o, a, dt, now) {
-  const facing = a.greeting ? a.head : a.facing, turned = (a.turned ??= a.facing) === facing;
+  a.turned ??= a.facing;
+  const facing = a.greeting ? a.head : in3d(o) ? a.turned : a.facing, turned = a.turned === facing;
   if (!turned && !(a.down > 0)) {
     turnTo(a, facing, dt, SOFT.turnMs);
     return;
@@ -3974,6 +4095,49 @@ function softPose(a, { turn, head, start, stop, at }, walk) {
   return null;
 }
 
+// The same for one that's a 3D model: what it's doing and how far through it is, for src/gl/animals3d.js. Any moment has a pose of its own.
+const HEADED = new Set(["jievjaskuolfi", "skuolfi"]); // owls: only the head turns to look
+function doing3d(o, a, now) {
+  const paces = pacesOf(o), way = ANIMAL_WAYS[o.word.sprite], pose = animalPose(o, now), lift = way.flies ? pose.lift : pose.high ?? pose.lift;
+  if (paces.soft) {
+    const turned = a?.turned ?? a?.facing ?? o.facing ?? 0, { walk: [, , round], run: [, , stride], soft: { start, stop, at } } = paces;
+    const is = (doing) => ({ turned, doing, lift: 0 });
+    if (!a || o.reaction) return is({ way: "stand" });
+    if (pose.asleep) return is({ way: "sleep" });
+    if (a.walk) {
+      const { went, all } = a.walk, over = went - (all - stop[2]);
+      if (went < start[2]) return is({ way: "walk", at, starts: went / start[2] });
+      if (over >= 0) return is({ way: "walk", at, stops: over / stop[2] });
+      return is({ way: "walk", at, along: (at + (went - start[2]) / round) % 1 });
+    }
+    if (now < (a.fleeUntil ?? 0) && a.aim && a.ran) return is({ way: "run", along: (((a.gone ?? 0) * TILE_UNITS) / stride) % 1 });
+    return is({ way: "stand", down: a.down ?? 0, wags: !!a.greeting && turned === a.head });
+  }
+  // The others: they only know four ways to face, so this one works out the rest.
+  if (a?.aim) a.heading = wayTowards(o, a.aim[0] - o.x, a.aim[1] - o.y);
+  const turned = a?.heading ?? a?.facing ?? o.facing ?? 0, is = (doing) => ({ turned, doing, lift, eases: true });
+  if (way.flies) return is({ way: "flutter" });
+  if (pose.asleep) return is({ way: "sleep" });
+  if (pose.frame === 3 || pose.frame === 4) return is({ way: "air", big: BIG_BIRDS.has(o.word.sprite) });
+  if (paces.hop && pose.frame >= paces.hop[0]) return is({ way: "hop", along: pose.along ?? 0 });
+  if (paces.walk && a?.aim && !o.reaction) return is({ way: "walk", along: (((a.gone ?? 0) * TILE_UNITS) / paces.walk[2]) % 1 });
+  const look = HEADED.has(o.word.sprite) && a?.head !== undefined ? ((a.head - turned + 6) % 4) - 2 : 0;
+  return is({ way: "stand", pecks: pose.frame === 5, down: pose.frame === 13 ? 1 : 0, twist: Math.max(-1.7, Math.min(1.7, look)) * (Math.PI / 2) });
+}
+
+// Those in sight, just before the world is drawn.
+function drawAnimals3d(now) {
+  if (animals3d?.state !== "ready") return;
+  const seen = [];
+  for (const o of objects) {
+    if (!ANIMALS.has(o.word.sprite) || o.word.place === "water" || o.drawSprite || !in3d(o)) continue;
+    const x = isoX(o.x, o.y) - cam.x, y = isoY(o.x, o.y) - cam.y;
+    if (x < -70 || y < -70 || x > VIEW_W + 70 || y > VIEW_H + 90) continue;
+    seen.push({ key: o, name: bakedName(o.word.sprite, o.word.colour), ...doing3d(o, o.animal, now) });
+  }
+  animals3d.frame(seen, now, CANVAS_DETAIL);
+}
+
 // In the forest a mammal now and then sleeps. Someone walking or running nearby wakes it, and it runs off for a while; someone
 // creeping by doesn't. Returns whether that's all it does for now.
 const SLEEP = { most: 2, fromStartMs: 180000, onResting: 0.00004, leastMs: 25000, moreMs: 45000, wakesWalking: 3.4, wakesRunning: 6, fleeLeastMs: 5000, fleeMoreMs: 5000, flee: 0.0036, hop: 0.0042, fleeFrameMs: 95, spotFrom: 3, spotTo: 11 };
@@ -4010,7 +4174,7 @@ function sleepOrFlee(o, a, way, dt, now) {
     const dx = a.aim[0] - o.x, dy = a.aim[1] - o.y, left = Math.hypot(dx, dy);
     const step = (way.hops ? SLEEP.hop : SLEEP.flee) * dt;
     if (softOf(o)) {
-      if (!turnsReady(a, facingTowards(dx, dy), dt / softPace(o), SOFT.fleeTurnMs)) return true;
+      if (!turnsReady(a, wayTowards(o, dx, dy), dt / softPace(o), SOFT.fleeTurnMs)) return true;
       a.ran = [dx / left, dy / left];
     } else a.facing = facingTowards(dx, dy);
     const nextX = left <= step ? a.aim[0] : o.x + (dx / left) * step, nextY = left <= step ? a.aim[1] : o.y + (dy / left) * step;
@@ -4025,7 +4189,7 @@ function sleepOrFlee(o, a, way, dt, now) {
   if (a.fleeUntil) { // it has settled where it got to
     a.fleeUntil = 0;
     const soft = softOf(o);
-    if (soft && a.aim && a.ran && a.turned === a.facing) { // its last steps
+    if (soft && a.aim && a.ran && (in3d(o) || a.turned === a.facing)) { // its last steps
       const { start, stop } = soft;
       a.walk = { x: a.ran[0], y: a.ran[1], went: start[2], all: start[2] + stop[2] };
     }
@@ -4101,7 +4265,7 @@ function updateAnimals(dt, now) {
     }
     const dx = a.aim[0] - o.x, dy = a.aim[1] - o.y;
     if (soft) {
-      if (turnsReady(a, facingTowards(dx, dy), dt / softPace(o), SOFT.turnMs) && !softSetOff(o, a, soft, pacesOf(o).walk)) a.aim = null;
+      if (turnsReady(a, wayTowards(o, dx, dy), dt / softPace(o), SOFT.turnMs) && !softSetOff(o, a, soft, pacesOf(o).walk)) a.aim = null;
       continue;
     }
     const left = Math.hypot(dx, dy);
@@ -4203,6 +4367,7 @@ async function buildStoreAhead() {
     const name = bakedName(o.word.sprite, o.word.colour);
     if (window.MAHTTE_ANIMALS[name] && !sheetIsCut(name)) askForSheet(name);
   }
+  if (people3d) await Promise.all([...new Set(everyoneInStore(0).map(({ look }) => look.replace("gear_", "")))].map((name) => people3d.load(name)));
   for (let n = 0; n < 4; n++) {
     await prepareTurning(`stock_trolley-${n}`);
     await breathe();
@@ -4222,8 +4387,14 @@ async function buildStoreAhead() {
 const PICTURES_SETTLE_MS = 400;
 async function buildAnimalsAhead() {
   const round = objects;
+  // Those that are 3D models need only the picture for their card, which has a small file of its own.
+  const names = new Set(objects.filter((o) => ANIMALS.has(o.word.sprite)).map((o) => bakedName(o.word.sprite, o.word.colour)));
+  if (names.size && window.MAHTTE_ANIMAL_CARDS) askForCards();
+  if (placeName === "forest") trees3d?.load([...new Set(treeMap.map((t) => t.name).filter(Boolean))]);
+  await Promise.all([...names].map((name) => animals3d?.load(name)));
+  if (round !== objects) return;
   // Those with pictures made ahead: their pictures are loaded and cut while the guide is read, a few at a time.
-  const baked = [...new Set(objects.filter((o) => ANIMALS.has(o.word.sprite)).map((o) => bakedName(o.word.sprite, o.word.colour)))].filter((name) => window.MAHTTE_ANIMALS?.[name] && !sheetIsCut(name));
+  const baked = [...names].filter((name) => window.MAHTTE_ANIMALS?.[name] && !animals3d?.ready(name) && !sheetIsCut(name));
   for (const name of baked) askForSheet(name); // every one at once
   for (const name of baked) {
     await bakedSheets.get(name).open();
@@ -4399,7 +4570,9 @@ function newShopper(inside) {
 // One picture at a time with a rest between, whoever it's for, so that drawing them doesn't hold up the game.
 // Everyone's pictures are made ahead, so it's only a matter of having them loaded before they're seen.
 function buildShopperAhead(s) {
-  bakedAnimal(`person_${s.look.replace("gear_", "")}`, 0, 0);
+  const name = s.look.replace("gear_", "");
+  if (people3d?.comes(name)) people3d.load(name);
+  else bakedAnimal(`person_${name}`, 0, 0);
 }
 
 // The player's own basket: taken from the stack by the door. A fall drops it and spills what's in it, and the character
@@ -4788,8 +4961,15 @@ function updateCart(now) {
 }
 
 // Where the basket hangs beside the character on the screen, and whether the body hides it.
+// Where what's carried hangs, moving over with a turn.
+function carriedAt() {
+  if (!limber.on || limber.turned === TURNED[me.facing]) return CARRIED[me.facing];
+  const far = (facing) => Math.abs(halfTurn(TURNED[facing] - limber.turned));
+  const [a, b] = Object.keys(CARRIED).sort((one, other) => far(one) - far(other)), t = far(a) / (far(a) + far(b));
+  return [0, 1].map((n) => Math.round(CARRIED[a][n] + (CARRIED[b][n] - CARRIED[a][n]) * t)).concat(CARRIED[a][2]);
+}
 const CARRIED = { S: [8, -8, true], SE: [8, -8, true], E: [4, -8, true], NE: [8, -8, false], N: [-8, -8, false], NW: [-8, -8, false], W: [-4, -8, true], SW: [-8, -8, true] };
-const carriedBasket = () => (isShop(placeName) && ((cart.has && !cart.setDown) || cart.bag) && !cart.dropped ? CARRIED[me.facing] : null);
+const carriedBasket = () => (isShop(placeName) && ((cart.has && !cart.setDown) || cart.bag) && !cart.dropped ? carriedAt() : null);
 
 // It swings with each step, further at a run, and comes down when the character crouches.
 function basketSwing() {
@@ -4947,6 +5127,44 @@ function strollPose(s, { steps: [first, count], turn: [turnFrom, turns] }, stand
   const round = 0.25 + ((s.foot ?? 0) + (way.length ? way.went / way.length : 0) * way.steps) / 2;
   return { facing, frame: first + Math.floor(round * count + 1e-6) % count };
 }
+
+// The same for one that's a 3D model (src/gl/people3d.js): any way of facing, and any moment of a step.
+function strollIn3d(s, walking, standing) {
+  const way = s.path.length && s.gone ? s.stretch : null;
+  return { turned: s.turned ?? s.facing, way: way?.facing ?? 0, reach: walking ? 0 : standing, along: way ? 0.25 + ((s.foot ?? 0) + (way.length ? way.went / way.length : 0) * way.steps) / 2 : null };
+}
+
+// Everyone in the store, each with the game's object that stands for them.
+function everyoneInStore(now) {
+  const all = shoppers.map((s) => ({ key: s, look: s.look, x: s.x, y: s.y, ...strollIn3d(s, s.path.length > 0, standingOf(s)), carrying: carriedBy(s) }));
+  for (const p of porters) all.push({ key: p, look: p.look, x: p.x, y: p.y, ...strollIn3d(p, p.path.length > 0, p.wait > 0 ? 3 : 0), carrying: p.carrying });
+  if (stocker && !stocker.away) all.push({ key: stocker, look: "stocker", x: stocker.x, y: stocker.y, ...strollIn3d(stocker, stocker.path.length > 0 && !stocker.wait, stockerStands()), carrying: stocker.carrying });
+  const still = { along: null, way: 0, carrying: "none" };
+  LANES.forEach((lane, i) => all.push({ key: lane, look: cashierLook(i), x: lane.cashier[0], y: lane.cashier[1], turned: lane.cashierFacing ?? 2, reach: tills[i]?.scanning ? 3 : 0, ...still }));
+  if (placeName === "store") all.push({ key: BUTCHER, look: "butcher", x: BUTCHER.at[0], y: BUTCHER.at[1], turned: 1, reach: butcherCuts(now) ? 3 : 0, ...still });
+  return all;
+}
+
+function drawPeople3d(now) {
+  if (!people3d || !(isShop(placeName) || placeName === "lesson")) return;
+  const seen = [];
+  for (const one of placeName === "lesson" ? everyoneInLesson(now) : everyoneInStore(now)) {
+    const name = one.look.replace("gear_", ""), x = isoX(one.x, one.y), y = isoY(one.x, one.y);
+    if (!people3d.ready(name)) people3d.load(name);
+    else if (x < cam.x - 40 || x > cam.x + VIEW_W + 40 || y < cam.y - 40 || y > cam.y + VIEW_H + 80) continue;
+    else seen.push({ ...one, name, basket: PERSON_LOOKS[one.look]?.basket, goods: PERSON_LOOKS[one.look]?.goods });
+  }
+  people3d.frame(seen, now, CANVAS_DETAIL);
+}
+// The pictures of those who aren't 3D models here.
+const askForPerson = (look) => { if (!people3d?.comes(look)) askForSheet(`person_${look}`); };
+// How one is drawn: as the model drawn just before this, or not at all while it's on its way.
+const personIn3d = (key, look) => ({ live: people3d?.of(key), coming: !!people3d?.comes(look.replace("gear_", "")) });
+const cashierLook = (lane) => `${placeName === "store" ? "store_cashier" : "cashier"}${(lane ? otherCashier() : cart.cashier) === "mahtte" ? "_man" : ""}`;
+const butcherCuts = (now) => Math.floor(now / BUTCHER.cutMs) % 2 === 1;
+const stockerStands = () => (stocker.wait > 0 || (stocker.doing === "fill" && Math.floor(stocker.clock / STOCK.reachMs) % 2) ? 3 : 0);
+const standingOf = (s) => (s.doing === "pick" || s.doing === "takeBasket" || s.doing === "putBasket" || (s.doing === "unload" && s.wait > SHOPPING.unloadMs / 2) ? 3 : s.doing === "pay" ? 4 : 0);
+const carriedBy = (s) => (s.carriesBag ? s.bag : s.hasBasket ? shownGoods(s) : "none");
 
 // Without such a walk, the old one of two pictures.
 function personPose(s, walking, standing) {
@@ -5135,7 +5353,9 @@ const trolleyTile = () => (stocker && !stocker.away ? `${Math.round(stocker.cart
 function setupStocker() {
   stocker = null;
   // Their pictures are asked for now, so that they're there when first seen.
-  for (const name of ["person_stocker", ...[0, 1, 2, 3].map((n) => `stock_trolley-${n}`), ...PORTERS.looks.flatMap((look) => [`person_${look}`, `carried_${look}-one`])]) askForSheet(name);
+  for (let n = 0; n < 4; n++) askForSheet(`stock_trolley-${n}`);
+  for (const look of ["stocker", ...PORTERS.looks]) askForPerson(look);
+  if (!people3d?.comes("stocker")) for (const look of PORTERS.looks) askForSheet(`carried_${look}-one`);
   const spot = shuffled(stockSpots())[0];
   stocker = {
     look: "stocker", x: spot.x, y: spot.y, facing: spot.facing, spot, cartX: spot.x + 1, cartY: spot.y, cartAngle: 0, cartSpin: 0, cartReach: 1, cartLeft: 0, path: [], arrived: null, clock: 0, wait: 0, then: null,
@@ -5421,18 +5641,16 @@ function storeLife(now) {
     onCounter(turned(lane, "till_belt"), onBelt(lane, lane.beltTiles[0])), onCounter(turned(lane, "till_belt"), onBelt(lane, lane.beltTiles[0] + 1)),
     onCounter(turned(lane, "till_belt_end"), onBelt(lane, lane.beltTiles[0] + 2)), onCounter(turned(lane, "till_register"), lane.register, lane.upright ? 0 : lane.registerReach),
   ];
-  const cashierCalled = (lane) => (lane ? otherCashier() : cart.cashier);
   const things = [
     ...LANES.flatMap(tillAt),
     { sprite: "store_mat", x: TILL.door[0], y: TILL.door[1], facing: 0, frame: 0, order: -2 },
     { sprite: "store_door", x: TILL.doorway[0], y: TILL.doorway[1], facing: 0, frame: 0 },
     { sprite: "staff_door", x: TILL.staffDoor[0], y: TILL.staffDoor[1], facing: 0, frame: 0 },
-    ...LANES.map((lane, i) => ({ sprite: `person_${placeName === "store" ? "store_cashier" : "cashier"}${cashierCalled(i) === "mahtte" ? "_man" : ""}`, x: lane.cashier[0], y: lane.cashier[1], facing: lane.cashierFacing ?? 2, frame: tills[i].scanning ? 3 : 0, carrying: 0, shadow: true })),
+    ...LANES.map((lane, i) => ({ sprite: `person_${cashierLook(i)}`, ...personIn3d(lane, cashierLook(i)), x: lane.cashier[0], y: lane.cashier[1], facing: lane.cashierFacing ?? 2, frame: tills[i].scanning ? 3 : 0, carrying: 0, shadow: true })),
   ];
   if (placeName !== "store") return shopGoings(things, now, flying, onCounter);
   // The butcher, cutting the big piece.
-  const cutting = Math.floor(now / BUTCHER.cutMs) % 2;
-  things.push({ sprite: "person_butcher", x: BUTCHER.at[0], y: BUTCHER.at[1], facing: 1, frame: cutting ? 3 : 0, carrying: 0, shadow: true });
+  things.push({ sprite: "person_butcher", x: BUTCHER.at[0], y: BUTCHER.at[1], facing: 1, frame: butcherCuts(now) ? 3 : 0, carrying: 0, shadow: true, ...personIn3d(BUTCHER, "butcher") });
   things.push({ sprite: "meat_board", x: BUTCHER.board[0], y: BUTCHER.board[1], facing: 0, frame: 0, lift: TILL.counterTop, d: BUTCHER.board[0] + BUTCHER.board[1] + 1.1 });
   return shopGoings(things, now, flying, onCounter);
 }
@@ -5442,10 +5660,8 @@ function shopGoings(things, now, flying, onCounter) {
   if (till.baskets) things.push({ sprite: "basket_stack", x: TILL.baskets[0], y: TILL.baskets[1], facing: 0, frame: 0, carrying: Math.min(5, till.baskets), shadow: true });
   if (stocker) {
     const walking = stocker.path.length > 0 && !stocker.wait;
-    const filling = stocker.doing === "fill" && Math.floor(stocker.clock / STOCK.reachMs) % 2;
-    const stands = filling || stocker.wait > 0 ? 3 : 0;
     if (!stocker.away) {
-      things.push({ sprite: "person_stocker", x: stocker.x, y: stocker.y, ...personPose(stocker, walking, stands), carrying: stocker.carrying, alpha: stocker.alpha, shadow: true });
+      things.push({ sprite: "person_stocker", x: stocker.x, y: stocker.y, ...personPose(stocker, walking, stockerStands()), carrying: stocker.carrying, alpha: stocker.alpha, shadow: true, ...personIn3d(stocker, "stocker") });
       things.push({ sprite: "stock_trolley", x: stocker.cartX, y: stocker.cartY, ...trolleyPicture(stocker), turns: true, carrying: boxesLeft(stocker.stock), alpha: stocker.alpha, shadow: true });
     }
   }
@@ -5485,12 +5701,10 @@ function shopGoings(things, now, flying, onCounter) {
     if (lane.bag) things.push({ ...onCounter("till_bag", LANES[i].bag), carrying: Number(lane.bag.slice(3)) });
   });
   for (const p of porters) {
-    things.push({ sprite: `person_${p.look}`, x: p.x, y: p.y, ...personPose(p, p.path.length > 0, p.wait > 0 ? 3 : 0), carrying: p.carrying, alpha: p.alpha, shadow: true });
+    things.push({ sprite: `person_${p.look}`, x: p.x, y: p.y, ...personPose(p, p.path.length > 0, p.wait > 0 ? 3 : 0), carrying: p.carrying, alpha: p.alpha, shadow: true, ...personIn3d(p, p.look) });
   }
   for (const s of shoppers) {
-    const walking = s.path.length > 0;
-    const reaching = s.doing === "pick" || s.doing === "takeBasket" || s.doing === "putBasket" || (s.doing === "unload" && s.wait > SHOPPING.unloadMs / 2);
-    things.push({ sprite: `person_${s.look}`, x: s.x, y: s.y, ...personPose(s, walking, reaching ? 3 : s.doing === "pay" ? 4 : 0), carrying: s.carriesBag ? s.bag : s.hasBasket ? shownGoods(s) : "none", alpha: s.alpha, shadow: true });
+    things.push({ sprite: `person_${s.look}`, x: s.x, y: s.y, ...personPose(s, s.path.length > 0, standingOf(s)), carrying: carriedBy(s), alpha: s.alpha, shadow: true, ...personIn3d(s, s.look) });
   }
   return things;
 }
@@ -5513,7 +5727,7 @@ function animalPose(o, now) {
   if (a && now < (a.fleeUntil ?? 0)) {
     if (way.hops) {
       const hop = (a.clock % WANDER.hopMs) / WANDER.hopMs;
-      return { facing: a.facing, frame: hop < 0.7 ? hopFrame(o, hop / 0.7) : 0, lift: Math.round(Math.sin((hop / 0.7) * Math.PI) * 5 * (hop < 0.7)) };
+      return { facing: a.facing, frame: hop < 0.7 ? hopFrame(o, hop / 0.7) : 0, along: hop / 0.7, high: Math.sin(Math.min(1, hop / 0.7) * Math.PI) * 5, lift: Math.round(Math.sin((hop / 0.7) * Math.PI) * 5 * (hop < 0.7)) };
     }
     const { run, soft, walk } = pacesOf(o) ?? {};
     const between = soft && softPose(a, soft, walk);
@@ -5524,12 +5738,12 @@ function animalPose(o, now) {
   const between = a && soft && softPose(a, soft, walk);
   if (between) return between;
   if (a && !soft && !a.aim && !a.greeting && headDown(o, now)) return { facing: a.facing, frame: 13, lift: 0 };
-  if (a?.crossing && !way.flights) return { facing: a.facing, frame: 3 + (Math.floor(now / WANDER.beatMs) % 2), lift: Math.round(flightHeight(o, a)) };
+  if (a?.crossing && !way.flights) return { facing: a.facing, frame: 3 + (Math.floor(now / WANDER.beatMs) % 2), high: flightHeight(o, a), lift: Math.round(flightHeight(o, a)) };
   if (way?.acts) return { facing: o.facing ?? 0, frame: Math.floor((now + o.phase) / way.acts) % 2, lift: 0, head: way.head };
   if (!a) return { facing: o.facing ?? 0, frame: 0, lift: 0 };
   if (way.flights) {
     const beat = 3 + (Math.floor(now / WANDER.beatMs) % 2);
-    if (a.aim) return { facing: a.facing, frame: beat, lift: Math.round(flightHeight(o, a)) };
+    if (a.aim) return { facing: a.facing, frame: beat, high: flightHeight(o, a), lift: Math.round(flightHeight(o, a)) };
     const head = way.looks ? a.head ?? a.facing : a.facing;
     const landing = a.landAt === undefined ? 1 : (now - a.landAt) / WANDER.landMs;
     if (landing < 1) return { facing: a.facing, frame: beat, lift: Math.round(a.landFrom * (1 - landing)), head };
@@ -5543,12 +5757,12 @@ function animalPose(o, now) {
   }
   if (a.aim && way.hops) {
     const along = (a.clock % WANDER.hopMs) / WANDER.hopMs;
-    return { facing: a.facing, frame: hopFrame(o, along), lift: Math.round(Math.sin(along * Math.PI) * 4) };
+    return { facing: a.facing, frame: hopFrame(o, along), along, high: Math.sin(along * Math.PI) * 4, lift: Math.round(Math.sin(along * Math.PI) * 4) };
   }
   if (soft && a.aim) return { facing: a.facing, frame: 0, lift: 0 }; // just about to turn or set off
   if (a.aim) return { facing: a.facing, frame: walk ? paceFrame(a, walk) : 1 + (Math.floor(a.clock / WANDER.stepMs) % 2), lift: 0 };
   const hop = a.hopAt === null ? 1 : (now - a.hopAt) / WANDER.hopMs;
-  if (hop < 1) return { facing: a.facing, frame: run ? run[0] : hopFrame(o, hop), lift: Math.round(Math.sin(hop * Math.PI) * 5) };
+  if (hop < 1) return { facing: a.facing, frame: run ? run[0] : hopFrame(o, hop), along: hop, high: Math.sin(hop * Math.PI) * 5, lift: Math.round(Math.sin(hop * Math.PI) * 5) };
   if (a.greeting && (!soft || a.turned === a.head)) return { facing: a.facing, frame: 5 + (Math.floor(now / WANDER.wagMs) % 2), lift: 0 };
   return { facing: a.facing, frame: pecking(o, way, now) ? 5 : 0, lift: 0 };
 }
@@ -5866,6 +6080,9 @@ function drawPreview(now) {
 const SETUP_DRAW_MS = 100;
 let drawnAt = 0;
 
+// The character's poses are drawn just before the frame, so that one asked for in this frame can be in it.
+const pumpCharacter = () => liveSheet?.live.pump(roundLoading || (settingUp !== 0 && settingUp === preparing));
+
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(now - last, 50));
@@ -5886,12 +6103,16 @@ function frame(now) {
   }
   const blown = me.running ? RUN.cloth : 1; // running blows the hem and hair much further back
   updateCloth(cloth, me.moveX * blown, me.moveY * blown, dt);
+  moveSoftly(now, dt);
   if (!(roundLoading && settingUp && settingUp === preparing) || now - drawnAt >= SETUP_DRAW_MS) {
     drawnAt = now;
+    drawAnimals3d(now);
+    drawPeople3d(now);
+    drawTrees3d(now);
+    pumpCharacter();
     draw(now);
-  }
+  } else pumpCharacter();
   drawPreview(now);
-  liveSheet?.live.pump(roundLoading || (settingUp !== 0 && settingUp === preparing));
   requestAnimationFrame(frame);
 }
 

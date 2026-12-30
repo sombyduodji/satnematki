@@ -8,10 +8,14 @@ pixel-art look. Where the tiles of data/map.js decide what can be walked on, thi
 Usage: python3 tools/make_forest.py          everything, into art/forest/
        python3 tools/make_forest.py trees    only the trees
        python3 tools/make_forest.py church   only the church
+       python3 tools/make_forest.py ground   only the ground. Its shadows are those of the 3D trees: run tools/make_tree_meshes.py before this,
+                                             and tools/make_light.py forest after it.
        python3 tools/make_forest.py preview OUT.png TILE_X TILE_Y   one view's worth, for looking at
 """
+import functools
 import json
 import sys
+import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -305,6 +309,12 @@ def add_plants(image, left, top, rng_seed=11):
                                     image[py, px] = tone * (1.05 if dx + dy < 0 else 0.85) if dx * dx + dy * dy > 1 else colour("#f2c14e")
                 elif kind < 0.865:
                     wide, high = rng.uniform(1.6, 3.2), rng.uniform(1, 1.9)
+                    for dy in np.arange(-high, high, 1 / DETAIL):  # its shadow, on the grass that's there already
+                        for dx in np.arange(-wide, wide, 1 / DETAIL):
+                            if (dx / wide) ** 2 + (dy / high) ** 2 < 1:
+                                px, py = int((sx + dx + high * 0.75 - left) * DETAIL), int((sy + dy - high * 0.2 - top) * DETAIL)
+                                if 0 <= px < pw and 0 <= py < ph:
+                                    image[py, px] = image[py, px] * 0.66 + colour("#0a1c2c") * 0.34
                     for dy in np.arange(-high, high, 1 / DETAIL):
                         for dx in np.arange(-wide, wide, 1 / DETAIL):
                             if (dx / wide) ** 2 + (dy / high) ** 2 < 1:
@@ -899,7 +909,7 @@ def js_noise(x, y):
 
 
 def tree_list():
-    """Where the trees stand, as placeThings in src/world.js puts them: (kind, picture, x, y), far ones first."""
+    """Where the trees stand, as placeThings in src/world.js puts them: (kind, picture, way turned, x, y), far ones first."""
     trees = []
     for ty in range(HEIGHT):
         for tx in range(WIDTH):
@@ -909,32 +919,71 @@ def tree_list():
             which = int(js_noise(tx, ty * 3) * len(TREES[kind][1])) % len(TREES[kind][1])
             x = (tx - ty) * HW + OX + round((js_noise(tx, ty + 2) - 0.5) * 9)
             y = (tx + ty) * HH + TOP_PAD + HH + round((js_noise(tx + 2, ty) - 0.5) * 5)
-            trees.append((kind, which, x, y))
-    return sorted(trees, key=lambda t: t[3])
+            trees.append((kind, which, int(js_noise(tx + 5, ty + 9) * 4), x, y))
+    return sorted(trees, key=lambda t: t[4])
+
+
+SHADOW_STEP = (0.62 * 0.72, 0.62 * 0.3)  # how far across and down the screen a shadow falls for each of the world's pixels of height. As in make_light.py.
+
+
+def stamped(points, triangles=None, size=0.0):
+    """The shadow that a model's points throw, or its triangles: where it starts from the model's foot, and the shape, in picture pixels."""
+    at = np.stack([points[:, 0] - points[:, 1] + points[:, 2] * SHADOW_STEP[0], (points[:, 0] + points[:, 1]) / 2 + points[:, 2] * SHADOW_STEP[1]], 1) * DETAIL
+    low = np.floor(at.min(0)).astype(int) - 3
+    w, h = np.ceil(at.max(0)).astype(int) + 4 - low
+    image = Image.new("L", (int(w), int(h)), 0)
+    if triangles is None:
+        across = np.round(at - low).astype(int)
+        cells = np.zeros((int(h), int(w)), np.uint8)
+        cells[across[:, 1], across[:, 0]] = 255
+        return low, Image.fromarray(cells).filter(ImageFilter.MaxFilter(int(size * DETAIL) | 1))
+    draw = ImageDraw.Draw(image)
+    for corners in (at - low)[triangles]:
+        draw.polygon([tuple(c) for c in corners], fill=255)
+    return low, image
+
+
+@functools.cache
+def tree_shadow(kind, which, turned, detail):
+    """From the tree's 3D model, turned as it stands: see tools/make_tree_meshes.py, which has to be run first."""
+    data = zlib.decompress((OUT / f"tree-{kind}-{which}.mesh").read_bytes())
+    long = int(np.frombuffer(data, "<u4", 1)[0])
+    about = json.loads(data[4:4 + long])
+    points = np.frombuffer(data, "<i2", about["points"] * 6, 4 + long).reshape(-1, 6)[:, :3] / 256
+    triangles = np.frombuffer(data, "<u2", about["corners"], 4 + long + about["points"] * 12).reshape(-1, 3)
+    c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][turned]
+    points = np.stack([points[:, 0] * c + points[:, 1] * s, points[:, 1] * c - points[:, 0] * s, points[:, 2]], 1)
+    return stamped(points, triangles)
+
+
+@functools.cache
+def church_shadow(detail):
+    """The church's and its fence's: every bit of them on a grid, thrown on the ground."""
+    found = []
+    for parts, half, top, step in ((church_parts(), (92, 78), 130, 1.0), (fence_parts(-1) + fence_parts(1), (99, 83), 13, 0.7)):
+        xs, ys = np.meshgrid(np.arange(-half[0], half[0], step), np.arange(-half[1], half[1], step))
+        flat = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(xs.size)])
+        if top == 13:  # only near its lines
+            flat = flat[(np.abs(np.abs(flat[:, 0]) - 96) < 1.5) | (np.abs(np.abs(flat[:, 1]) - 80) < 1.5) | (np.abs(flat[:, 0] - 56) < 10) & (flat[:, 1] > 60)]
+        for z in np.arange(0.5, top, step):
+            p = flat + (0, 0, z)
+            found.append(p[np.minimum.reduce([field(p) for field, _ in parts]) < step * 0.35])
+    return stamped(np.concatenate(found), size=1.3)
 
 
 def shadow_layer(left, top, pw, ph):
-    """The trees' shadows, long to the lower right, on one layer so that where they overlap they don't get darker."""
+    """The trees' shadows and the church's in their own shapes, on one layer so that where they overlap they don't get darker."""
     canvas = Image.new("L", (pw, ph), 0)
-    draw = ImageDraw.Draw(canvas)
-    for kind, which, x, y in tree_list():
-        w, h, _ = TREES[kind][1][which]
-        length, wide = h * 0.62, w * 0.3
-        sx, sy = (x - left) * DETAIL, (y - top) * DETAIL
-        if not (-500 < sx < pw + 100 and -300 < sy < ph + 100):
-            continue
-        # The trunk's shadow from its foot, and the crown's further along it, with rough edges from a few overlapping ovals.
-        draw.line([sx, sy, sx + length * 0.72 * DETAIL, sy + length * 0.3 * DETAIL], fill=255, width=int(DETAIL * 1.5))
-        for i in range(5):
-            t = 0.55 + i * 0.1125
-            cx, cy = sx + t * length * 0.72 * DETAIL, sy + t * length * 0.3 * DETAIL
-            r = wide * (0.5 + 0.5 * np.sin((t - 0.45) * 5)) * DETAIL
-            if -200 < cx < pw + 200 and -200 < cy < ph + 200:
-                draw.ellipse([cx - r, cy - r * 0.5, cx + r, cy + r * 0.5], fill=255)
-    # The church's, over the ground to its lower right.
-    corners = [(52, 34), (54, 34), (54, 33), (56, 33), (56, 30), (58.4, 30.6), (58.4, 34), (55, 34), (55, 37), (52.6, 37)]
-    draw.polygon([((to_screen(x, y)[0] - left) * DETAIL, (to_screen(x, y)[1] - top) * DETAIL) for x, y in corners], fill=255)
-    return np.array(canvas.filter(ImageFilter.GaussianBlur(2))) / 255
+    def lay(x, y, shadow):
+        (dx, dy), shape = shadow()
+        canvas.paste(255, (round((x - left) * DETAIL) + int(dx), round((y - top) * DETAIL) + int(dy)), shape)
+    for kind, which, turned, x, y in tree_list():
+        if -90 < x - left < pw / DETAIL + 40 and -60 < y - top < ph / DETAIL + 30:
+            lay(x, y, lambda: tree_shadow(kind, which, turned, DETAIL))
+    x, y = to_screen((CHURCH[0] + CHURCH[2]) / 2, (CHURCH[1] + CHURCH[3]) / 2)
+    if -300 < x - left < pw / DETAIL + 200 and -250 < y - top < ph / DETAIL + 200:
+        lay(x, y, lambda: church_shadow(DETAIL))
+    return np.array(canvas.filter(ImageFilter.GaussianBlur(DETAIL * 0.4))) / 255
 
 
 def picture_of_ground(left, top, w, h):
@@ -950,9 +999,9 @@ def preview(path, tx, ty):
     left, top = cx - VIEW_W / 2, cy - VIEW_H / 2
     picture = Image.fromarray(picture_of_ground(left, top, VIEW_W, VIEW_H), "RGB").convert("RGBA")
     made = {}
-    for kind, which, x, y in tree_list():
+    for kind, which, _, x, y in tree_list():
         w, h, _ = TREES[kind][1][which]
-        px, py = int((x - left - w / 2) * DETAIL), int((y + 2 - h - top) * DETAIL)
+        px, py = int((x - left - w / 2) * DETAIL), int((y + 3 + w / 4 - h - top) * DETAIL)  # its foot where its shadow starts, as in src/world.js
         if px > picture.width or py > picture.height or px < -w * DETAIL or py < -h * DETAIL:
             continue
         if (kind, which) not in made:
@@ -983,11 +1032,14 @@ def main():
     if sys.argv[1:] == ["church"]:
         make_church()
         return
-    workers = int(sys.argv[1]) if sys.argv[1:] else 6
+    ground = sys.argv[1:] == ["ground"]
+    workers = int(sys.argv[1]) if sys.argv[1:] and not ground else 6
     specs = [(c, r) for r in range(int(np.ceil(WORLD_H * DETAIL / CHUNK))) for c in range(int(np.ceil(WORLD_W * DETAIL / CHUNK)))]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for _ in pool.map(make_chunk, specs):
             pass
+        if ground:
+            return
         for kind, i, image in pool.map(make_tree, trees):
             Image.fromarray(image, "RGBA").save(OUT / f"tree-{kind}-{i}.png", optimize=True)
     make_church()

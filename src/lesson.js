@@ -1,6 +1,6 @@
 // A lesson in the small classroom. The character sits at a desk and can't get up. The teacher writes a number in Sámi on the board, and
 // whoever knows it raises a hand: E, and then the number goes into a keypad like the shop's. Left too long, a classmate answers instead.
-const LESSON = { rounds: 8, teacherAt: [12.3, 3.3], myChair: 4, firstMs: 2200, writeMsPerLetter: 120, writeLeastMs: 900, nextMs: 800, wipeMs: 450, handMs: 1100, longestWord: 30, speakUpAfterMs: 20000, speakUpSaysMs: 3600, swingLeastMs: 10000, swingMoreMs: 20000, swingForMs: 1600, bubbleLingerMs: 1500, bubbleReadMsPerLetter: 55, bubbleWide: 130, walk: 0.0035, boardFrom: 3.4, boardTo: 11 };
+const LESSON = { rounds: 8, teacherAt: [12.3, 3.3], myChair: 4, firstMs: 2200, writeMsPerLetter: 120, writeLeastMs: 900, nextMs: 800, wipeMs: 450, turnMs: 210, scribbleMs: 480, handMs: 1100, longestWord: 30, speakUpAfterMs: 20000, speakUpSaysMs: 3600, swingLeastMs: 10000, swingMoreMs: 20000, swingForMs: 1600, bubbleLingerMs: 1500, bubbleReadMsPerLetter: 55, bubbleWide: 130, walk: 0.0035, boardFrom: 3.4, boardTo: 11 };
 const LESSON_TEACHERS = ["teacher", "teacher_blue", "teacher_red"];
 // Each classmate's voice: one of the two characters' lines, played higher.
 const LESSON_VOICES = { classmate_gakti: ["biret", 1.14], classmate_gakti_two: ["biret", 1.2], classmate_fleece: ["mahtte", 1.2], classmate_anorak: ["mahtte", 1.14], classmate_wool: ["biret", 1.25], classmate_parka: ["mahtte", 1.28] };
@@ -181,13 +181,35 @@ function lessonMoveTeacher(dt, now) {
   // Following her own writing she only edges along, still facing the board with the pen; further than that she walks.
   const edging = writing && away < 0.6 && Math.abs(dy) < 0.2;
   lesson.teacherMoving = away > 0.08 && !edging;
-  if (away > 0.08) {
+  lesson.teacherSteps = null; // for the 3D model: how far through two steps, and which way
+  if (away > (edging ? 0.004 : 0.08)) {
     const step = Math.min(away, LESSON.walk * dt);
     lesson.teacherX += (dx / away) * step;
     lesson.teacherY += (dy / away) * step;
-  }
+    lesson.teacherWent = (lesson.teacherWent ?? 0) + step;
+    lesson.teacherSteps = { along: 0.25 + (lesson.teacherWent * (people3d?.perTile(lesson.teacher) ?? 2)) / 2, way: [dx / away, dy / away] };
+    lesson.teacherStoodAt = null;
+  } else if (now - (lesson.teacherStoodAt ??= now) > 200) lesson.teacherWent = 0; // the next walk starts with the feet together
   if (lesson.teacherMoving) lesson.teacherFacing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 0 : 2);
   else lesson.teacherFacing = writing ? 2 : 0;
+  // The 3D model turns little by little, and faces just the way it walks.
+  const to2 = lesson.teacherMoving ? (Math.atan2(dx, dy) / (Math.PI / 2) + 4) % 4 : lesson.teacherFacing;
+  const left = ((to2 - (lesson.teacherTurned ??= to2) + 6) % 4) - 2, turn = Math.min(Math.abs(left), dt / LESSON.turnMs);
+  lesson.teacherTurned = (lesson.teacherTurned + Math.sign(left) * turn + 4) % 4;
+}
+
+// Everyone in the classroom but the player, for those that are 3D models (src/gl/people3d.js).
+function everyoneInLesson(now) {
+  if (!lesson) return [];
+  const turned = lesson.teacherTurned ?? 0, writes = lesson.current && !lesson.current.asked && !lesson.teacherMoving, t = (now / LESSON.scribbleMs) * 2 * Math.PI;
+  const all = [{ key: lesson, look: lesson.teacher, x: lesson.teacherX, y: lesson.teacherY, turned, way: 0, along: null, ...lesson.teacherSteps, carrying: "none",
+    reach: writes ? [7 + Math.sin(t) * 1.2, -3 - Math.cos(t * 2) * 0.8] : 0 }];
+  for (const someone of lesson.people) {
+    if (someone.me) continue;
+    const { x, y } = someone.chair, dx = lesson.teacherX - x, dy = lesson.teacherY - y;
+    all.push({ key: someone, look: someone.look, x, y, handUp: now >= someone.handAt && now < someone.handUntil, swings: someone.swingUntil > now, toward: (Math.atan2(dx, dy) / (Math.PI / 2) + 4) % 4 });
+  }
+  return all;
 }
 
 function lessonNote(html) {
@@ -233,6 +255,13 @@ function lessonRaise(now) {
   playImpact("brush");
   lessonSay();
   lessonKeypad();
+  lessonShowNumber();
+}
+
+// While a word is written, the number to write is in the question's badge too: on a low screen the letters cover the board.
+function lessonShowNumber() {
+  const badge = theme.inWords && promptEl.querySelector(".badge");
+  if (badge) badge.textContent = lesson.typing ? lesson.current.shown : "✏️";
 }
 
 let lessonKeyDown = null; // the keypad's button a finger or the mouse last came down on
@@ -278,6 +307,7 @@ function lessonKeypad(note = "") {
 
 function lessonCloseKeypad() {
   lesson.typing = false;
+  lessonShowNumber();
   lesson.handUntil = performance.now() + 150;
   if (lesson.current?.waitFrom) lesson.current.waitFrom = performance.now();
   cardEl.className = "";
@@ -303,6 +333,7 @@ function lessonConfirm() {
     return;
   }
   lesson.typing = false;
+  lessonShowNumber();
   lesson.handUntil = now + LESSON.handMs;
   if (!right) {
     me.heldUntil = now + WRONG_HOLD_MS;
@@ -340,7 +371,7 @@ function lessonPrompt() {
   // The same pill as the other places: what the teacher asks, and a slot for each number of the lesson.
   promptEl.className = "quest";
   promptEl.innerHTML = `<span class="ask"><b>${theme.inWords ? LESSON_TEXT.promptWords : audioOnly ? LESSON_TEXT.promptAudio : LESSON_TEXT.prompt}</b></span>
-    ${audioOnly ? `<button id="hear-again">🔊 ${TEXT.hearAgain}</button>` : ""}`;
+    ${audioOnly ? hearAgainButton() : ""}`;
   promptEl.prepend(questBadge(null, theme.inWords ? "✏️" : "🔢"));
   promptEl.append(questSlots());
   promptEl.querySelector("#hear-again")?.addEventListener("click", () => {
@@ -431,15 +462,16 @@ function lessonScene(scene, now, seen) {
   // After the wall behind it, and before the teacher in front of it.
   scene.push({ d: LESSON_BOARD_DEPTH, box: [isoX(LESSON.boardFrom, 2), isoY(LESSON.boardFrom, 2) - 32, isoX(LESSON.boardTo, 2), isoY(LESSON.boardTo, 2) - 8], paint: () => { ctx.lit = false; lessonPaintBoard(); ctx.lit = true; } }); // the board has its light painted in
   const person = (sprite, x, y, facing, frame, inFront = 0) => {
-    const cx = isoX(x, y), cy = isoY(x, y);
-    if (!seen(cx, cy, 90)) return;
+    const cx = isoX(x, y), cy = isoY(x, y), { live, coming } = personIn3d(lesson, lesson.teacher);
+    if (!seen(cx, cy, 90) || (coming && !live)) return;
     scene.push({ d: x + y + inFront, box: [cx - 22, cy - 60, cx + 22, cy + 10], paint: () => {
       ctx.fillStyle = SHADOW;
       ctx.globalAlpha = 0.2;
       castShadow(ctx, Math.round(cx) - 3, Math.round(cy) + 1, 9, 5);
       ctx.globalAlpha = 1;
       if (ctx.gpu) ctx.casting = true; // the GPU lays their shadow in the sun
-      paintImage(modelImage(sprite, facing, frame, facing, "none"), Math.round(cx) - MODEL_ANCHOR.x, Math.round(cy) - MODEL_ANCHOR.y);
+      if (live) paintImage(live.picture, Math.round(cx * CANVAS_DETAIL) / CANVAS_DETAIL - MODEL_ANCHOR.x, Math.round(cy * CANVAS_DETAIL) / CANVAS_DETAIL - MODEL_ANCHOR.y);
+      else paintImage(modelImage(sprite, facing, frame, facing, "none"), Math.round(cx) - MODEL_ANCHOR.x, Math.round(cy) - MODEL_ANCHOR.y);
     } });
   };
   // At the board she reaches up to write, and otherwise walks or faces the class.
@@ -451,13 +483,19 @@ function lessonScene(scene, now, seen) {
     if (someone.me) continue;
     const up = now >= someone.handAt && now < someone.handUntil;
     const [column, row] = up ? [handFrame(now - someone.handAt), 0] : [someone.swingUntil > now ? 1 + Math.floor(now / SIT.swingMs) % 6 : 0, 1];
-    const { x, y } = someone.chair;
+    const { x, y } = someone.chair, { live, coming } = personIn3d(someone, someone.look);
+    if (coming && !live) continue;
     scene.push({ d: x + y + 0.15, box: [isoX(x, y) - 18, isoY(x, y) - 42, isoX(x, y) + 22, isoY(x, y) + 10], paint: () => { // the chair's back goes in front of them
       const cx = Math.round(isoX(x, y)), cy = Math.round(isoY(x, y));
       ctx.fillStyle = SHADOW;
       ctx.globalAlpha = 0.3;
       castShadow(ctx, cx - 3, cy + 2, 19, 7);
       ctx.globalAlpha = 1;
+      if (live) {
+        if (ctx.gpu) ctx.casting = true;
+        paintImage(live.picture, cx - MODEL_ANCHOR.x, cy + 3 - SIT.seatUp - MODEL_ANCHOR.y);
+        return;
+      }
       const sheet = classmateSheet(someone.look);
       if (ctx.gpu && sheet.complete) ctx.casting = true;
       if (sheet.complete) ctx.drawImage(sheet, column * FRAME_W * SHEET_DETAIL, row * FRAME_H * SHEET_DETAIL, FRAME_W * SHEET_DETAIL, FRAME_H * SHEET_DETAIL, cx - 12, cy + 4 - FRAME_H - SIT.seatUp, FRAME_W, FRAME_H);

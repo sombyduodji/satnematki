@@ -55,7 +55,7 @@
     rows.push([[-6, -2, 0, 0], [-9, 0, 1, 0], [-10, 3, 1, 1], [-7, 8, 0, 1], [-3, 9, 0, 1], [1, 7, 0, 0]].map(([reach, reachX, up, flare]) => R({ reach, reachX, up, flare })));
     rows.push([1, 2, 3].map((handUp) => F("ne", { seated: true, handUp })));
     rows.push([0, 1, 1, 0, 0, -1, -1].map((kick) => F("ne", { seated: true, kick })));
-    for (const f of five) rows.push(stepsOf(f).map(([l, r, s, u]) => F(f, { left: [Math.min(l[0], 1), l[1] * 0.6], right: [Math.min(r[0], 1), r[1] * 0.6], swing: s * 0.5, squat: 3 - u * 0.5, flare: 2 })));
+    for (const f of five) rows.push(stepsOf(f).map(([l, r, s, u]) => F(f, { left: [Math.min(l[0], 1), Math.round(l[1] * 6) / 10], right: [Math.min(r[0], 1), Math.round(r[1] * 6) / 10], swing: s * 0.5, squat: 3 - u * 0.5, flare: 2 })));
     rows.push([[3, 4, 1], [4, 5, 1], [2, 6, 0], [1, 8, 0], [2, 9, 0], [3, 6, 0]].map(([reach, reachX, bend]) => R({ reach, reachX, bend })));
     return rows;
   }
@@ -63,6 +63,74 @@
   // The same pose wherever it comes in the rows. What's zero says nothing.
   const keyOf = (spec) => Object.keys(spec).sort().filter((k) => spec[k] !== 0 && spec[k] !== false || k === "flat" || k === "chair").map((k) => `${k}:${spec[k]}`).join(";");
   const KEYS = ROWS.map((row) => row.map(keyOf));
+  // ------------------------------------------------------------------ between the poses
+  // The sheets have five facings, eight steps and whole sways. Drawn live, a turn, a step and the cloth can also be somewhere between two of
+  // them. What falls on one of the sheets' own poses is that pose, with the same key, so it's drawn only once and looks the same.
+  const FACINGS = ["down", "se", "right", "ne", "up"];
+  const RUN_FROM = 62, RUN_ORDER = ["down", "up", "right", "se", "ne"], CROUCH_FROM = 106, JUMP_FROM = 56; // as in src/game.js
+  const GAITS = {
+    stand: idle, walk, run: (facing) => ROWS[RUN_FROM + RUN_ORDER.indexOf(facing) * 7 + 3],
+    crouch: (facing) => ROWS[CROUCH_FROM + RUN_ORDER.indexOf(facing)], jump: (facing) => ROWS[JUMP_FROM + RUN_ORDER.indexOf(facing)],
+  };
+  const GAIT_POSES = Object.fromEntries(Object.entries(GAITS).map(([gait, of]) => [gait, FACINGS.map((facing) => of(facing))]));
+  // How finely, by how long the GPU takes for a pose: degrees between two poses of a turn, poses to a step, and how much the cloth moves at
+  // a time. Finer than it can keep up with looks worse, as the nearest pose has to stand in more often.
+  const FINE = [
+    { ms: 5, turn: 12.5, steps: 3, sway: 0.25, puff: 0.5 },
+    { ms: Infinity, turn: 17, steps: 2, sway: 0.5, puff: 0.5 },
+  ];
+  const FINE_ENOUGH = 0.8; // how far apart two poses can be before it shows much
+  const round2 = (v) => Math.round(v * 100) / 100 || 0;
+  const mix = (a, b, t) => round2(a + (b - a) * t);
+
+  // The pose of a gait: turned this many degrees from facing the viewer (0–180), at this step (2.5 is halfway from the third to the fourth),
+  // with the cloth blown sideways by sway, and out and up by puff.
+  function softSpec(gait, turned, step, sway, puff, fine = FINE[0]) {
+    const poses = GAIT_POSES[gait];
+    let k = 0;
+    while (k < 3 && turned > YAW[FACINGS[k + 1]]) k++;
+    const from = YAW[FACINGS[k]], span = YAW[FACINGS[k + 1]] - from;
+    const parts = Math.round(span / fine.turn), part = Math.round(Math.max(0, Math.min(1, (turned - from) / span)) * parts);
+    const t = part / parts, near = poses[k + (part === parts ? 1 : 0)], far = poses[k + (part ? 1 : 0)], many = near.length;
+    const at = Math.floor(step * fine.steps + 1e-6) / fine.steps, i = Math.floor(at + 1e-6), u = Math.max(0, at - i);
+    const next = gait === "jump" ? Math.min(i + 1, many - 1) : (i + 1) % many;
+    const [a, b, c, d] = [near[i % many], far[i % many], near[next], far[next]];
+    const value = (of) => mix(of(a) + (of(b) - of(a)) * t, of(c) + (of(d) - of(c)) * t, u);
+    const spec = { facing: a.facing };
+    if (part && part < parts) {
+      spec.yaw = round2(from + span * t);
+      spec.along = mix(k ? 1 : 0, k < 3 ? 1 : 0, t);
+    }
+    for (const name of ["up", "swing", "squat", "hop", "flare", "lift"]) spec[name] = value((pose) => pose[name] ?? 0);
+    for (const name of ["left", "right"]) if (a[name]) spec[name] = [0, 1].map((n) => value((pose) => pose[name][n]));
+    if (a.blink) spec.blink = true;
+    const out = Math.round(puff / fine.puff) * fine.puff;
+    spec.sway = round2(Math.round(sway / fine.sway) * fine.sway);
+    spec.flare = round2(spec.flare + out);
+    if (gait === "stand") spec.lift = round2(spec.lift + out);
+    return spec;
+  }
+
+  // The same for sitting at a desk: the legs swinging, and a hand on its way up (0 to 1) or waving there (-1 to 1).
+  function seatSpec(kick, raised, wave) {
+    const spec = { facing: "ne", seated: true, kick: round2(Math.round(kick * 4) / 4) };
+    if (raised > 0.05) Object.assign(spec, { raised: round2(Math.round(raised * 8) / 8), wave: raised > 0.95 ? round2(Math.round(wave * 2) / 2) : 0 });
+    return spec;
+  }
+
+  // How differently two poses look, roughly: to show the nearest one there is while the right one is on its way.
+  const yawOf = (spec) => spec.yaw ?? YAW[spec.facing];
+  const WEIGHTS = Object.entries({ up: 0.5, swing: 0.3, squat: 1, hop: 1, flare: 0.5, lift: 0.5, sway: 0.5, reach: 3, bend: 3, pat: 3, sitting: 50, seated: 50, armsUp: 50, blink: 2, kick: 0.6, raised: 10, wave: 0.3, handUp: 5 });
+  const placeOf = (spec) => new Float32Array([
+    yawOf(spec) / 10, ...WEIGHTS.map(([name, weight]) => (spec[name] ?? 0) * weight), ...["left", "right"].flatMap((name) => (spec[name] ?? [0, 0]).map((v) => v * 0.4)),
+    ...["chair", "flat"].map((name) => ((spec[name] ?? -2) + 2) * 50),
+  ]);
+  function apart(a, b, most = Infinity) {
+    let far = 0;
+    for (let i = 0; i < a.length && far < most; i++) far += Math.abs(a[i] - b[i]);
+    return far;
+  }
+
   const STILL = ROWS.map((row) => row.map((spec) => keyOf({ ...spec, sway: 0 }))); // the same pose with the cloth hanging straight
 
   // ------------------------------------------------------------------ the model: model() in tools/make_mahtte.py
@@ -73,11 +141,11 @@
   const HANGING = ["mid", "long", "braids", "ponytail", "lowtail", "bob", "curls"];
 
   function modelOf(spec, who) {
-    let { facing, up = 0, left = [0, 0], right = [0, 0], swing = 0, blink = false, hop = 0, sway = 0, armsUp = false, flare = 0, lift = 0, squat = 0, sitting = false, pat = 0, bend = 0,
-      reach = 0, reachX = 6, seated = false, kick = 0, handUp = 0, chair = null, flat = null } = spec;
+    let { facing, up = 0, left = [0, 0], right = [0, 0], swing = 0, blink = false, hop = 0, sway = 0, armsUp = false, flare = 0, lift = 0, squat = 0, sitting = false, pat = 0, bend = 0, along = facing !== "down" && facing !== "up" ? 1 : 0,
+      reach = 0, reachX = 6, seated = false, kick = 0, handUp = 0, raised = 0, wave = 0, chair = null, flat = null } = spec;
     const lying = flat !== null; // the slide on the tummy: flat on the floor, the head held up to see where it's going
     if (lying) { squat = 3; flare = flat; lift = 2 + flat; }
-    const yaw = (YAW[facing] * Math.PI) / 180, worldX = [Math.cos(yaw), Math.sin(yaw)];
+    const yaw = (yawOf(spec) * Math.PI) / 180, worldX = [Math.cos(yaw), Math.sin(yaw)];
     const girl = who.gender === "girl", length = who.length, onChair = chair !== null;
     const belt = seated || onChair ? 9.2 : 9.4 + up + hop - squat;
     const collar = belt + 8.6, cy = 0.3, cz = collar + 4.1;
@@ -101,7 +169,7 @@
       for (const x of [-2.6, 2.6]) leg([x, 0, belt - 1], [x, 4.5, 2.4], [x, 7.5, 2.1], 0, 7.5);
     } else {
       for (const [x, [rise, shift]] of [[-2.2, left], [2.2, right]]) {
-        const forward = facing !== "down" && facing !== "up" ? shift * 1.25 : rise * 1.1, footZ = hop + rise;
+        const forward = rise * 1.1 + (shift * 1.25 - rise * 1.1) * along, footZ = hop + rise;
         leg([x, 0, belt - 1], [x, forward * 0.6 + 0.8, (belt - 1 + footZ + 2.1) / 2], [x, forward, footZ + 2.1], footZ, forward);
       }
     }
@@ -141,7 +209,13 @@
       if (lying) hand = [side * 3.2, 1.8, shoulder + 7];
       else if (armsUp) hand = [side * 6.2, 0.6, cz + 5.5];
       else if (handUp && side === -1) hand = [-9.2, 0.4, shoulder + (handUp === 1 ? 2 : 10.5 + handUp * 0.4)];
-      else if (seated) hand = [side * 4.4, 3.4, belt + 0.6];
+      else if (seated) {
+        hand = [side * 4.4, 3.4, belt + 0.6];
+        if (raised && side === -1) { // on its way up, in a curve out to the side, and waving there: as seatedBones() in people3d.js
+          const out = [-13, 0.6, shoulder - 0.5], top = [-9.2 + wave * 0.35, 0.4, shoulder + 11.5 + wave * 0.2];
+          hand = hand.map((v, j) => v * (1 - raised) ** 2 + out[j] * 2 * raised * (1 - raised) + top[j] * raised * raised);
+        }
+      }
       else if (onChair) hand = [side * 4, 4.6, belt + 0.2];
       else if (pat && pat < 0 === side < 0) hand = [side * (4.8 - Math.abs(pat) * 1.5), 3.6, belt - Math.abs(pat) * 1.1];
       else if (reach && side === -1) hand = [-3, reachX + 1, shoulder - reach];
@@ -158,7 +232,7 @@
   }
 
   function hair(ball, tube, length, cy, cz, sway, worldX, lift) {
-    const P = PAINT, way = Math.sign(sway);
+    const P = PAINT, way = Math.max(-1, Math.min(1, sway)); // a small sway only starts to show the tuft
     const bend = (reach) => [worldX[0] * sway * 0.55 * reach * reach, worldX[1] * sway * 0.55 * reach * reach];
     const lined = (at, radii, type = BALL, from = cy) => ball(at, radii, P.hair, from, type);
     if (length === "crop") ball([0, cy, cz], [5.64, 5.24, 5.14], P.crop, 0, CLOSE_HOLE);
@@ -412,6 +486,7 @@
       this.gl = gl;
       this.state = "compiling";
       this.look = this.nextLook = null;
+      this.soft = this.softKeys = null; // the pose between the sheets' that this frame shows, and all it asked for
       this.poses = new Map(); // key → where it's kept
       this.free = Array.from({ length: ACROSS * DOWN }, (_, i) => i);
       this.wanted = new Map(); // key → its pose, the soonest needed first
@@ -585,12 +660,56 @@
       return (this.shown = at);
     }
 
-    // Poses to draw when there's nothing more pressing, as [row, columns].
+    // For the next frame: a pose somewhere between the sheets', and the ones after it, the soonest first (each as softSpec's). Called before
+    // pump, which draws the first in time for this frame where the GPU is quick.
+    softly(specs) {
+      if (this.state !== "ready" || this.poseMs === null) return false;
+      const wanted = new Map();
+      for (const spec of this.poseMs <= SHARE.ms ? specs : [...specs.slice(1), specs[0]]) wanted.set(keyOf(spec), spec);
+      // Before anything else that's asked for, such as the menu's picture; the last frame's own that weren't drawn have had their time.
+      for (const key of this.softKeys ?? []) this.wanted.delete(key);
+      this.softKeys = [...wanted.keys()];
+      let missing = [...wanted].filter(([key]) => !this.poses.has(key) && this.job?.key !== key);
+      // Those that something much like them can stand in for can wait.
+      if (missing.length > 1 && this.poseMs > SHARE.ms) {
+        const near = new Map(missing.map(([key, spec]) => [key, this.nearestTo(spec)[1] < FINE_ENOUGH]));
+        missing = [...missing.filter(([key]) => !near.get(key)), ...missing.filter(([key]) => near.get(key))];
+      }
+      this.wanted = new Map([...missing, ...this.wanted]);
+      this.lastRow = null;
+      this.soft = specs[0];
+      return this.poses.size > 0;
+    }
+
+    get fine() { return FINE.find(({ ms }) => (this.poseMs ?? 0) <= ms); }
+
+    nearestTo(spec) {
+      const place = placeOf(spec);
+      let best = null, least = Infinity;
+      for (const at of this.poses.values()) {
+        const far = apart(at.place, place, least);
+        if (far < least) { least = far; best = at; }
+      }
+      return [best, least];
+    }
+
+    softEntry() {
+      if (this.state !== "ready" || !this.soft) return null;
+      const right = this.poses.get(keyOf(this.soft)), at = right ?? this.nearestTo(this.soft)[0] ?? this.shown;
+      this.stats.soft = (this.stats.soft ?? 0) + 1;
+      if (!right) this.stats.softMissed = (this.stats.softMissed ?? 0) + 1;
+      if (!at) return null;
+      if (right && this.clock - this.pictureAt > 5) this.seen = true;
+      at.used = this.clock;
+      return (this.shown = at);
+    }
+
+    // Poses to draw when there's nothing more pressing: rows of the sheets, or lists of poses.
     prepare(rows) {
       this.takeLook();
       this.late = 0;
       this.poseMs = null; // timed again: a phone's GPU may have been dozing in the menu
-      this.later = rows.flatMap((row) => ROWS[row].map((_, column) => [row, column]));
+      this.later = rows.flatMap((row) => (Array.isArray(row) ? row : ROWS[row]).map((spec) => [keyOf(spec), spec]));
     }
 
     // The same as a picture for a 2D canvas, or null until it's there. now: at once, waiting for the GPU.
@@ -645,7 +764,7 @@
 
     signalled(fence) { return this.gl.getSyncParameter(fence, this.gl.SYNC_STATUS) === this.gl.SIGNALED; }
 
-    // Called once a frame, after the game has drawn: a slice of whatever poses are needed. loading: while a round is being set up.
+    // Called once a frame, before the game draws: a slice of whatever poses are needed. loading: while a round is being set up.
     pump(loading = false) {
       const gl = this.gl;
       this.clock++;
@@ -708,12 +827,13 @@
       const strained = this.late > STRAINED;
       for (const [key, spec] of this.wanted) {
         if (strained && spec.sway && this.poses.has(keyOf({ ...spec, sway: 0 }))) continue;
+        if (strained && spec === this.soft && this.nearestTo(spec)[1] < 2) continue;
         this.wanted.delete(key);
         if (!this.poses.has(key)) return this.jobFor(key, spec);
       }
       while (!strained && this.later.length) {
-        const [row, column] = this.later.shift(), key = KEYS[row][column];
-        if (!this.poses.has(key)) return this.jobFor(key, ROWS[row][column]);
+        const [key, spec] = this.later.shift();
+        if (!this.poses.has(key)) return this.jobFor(key, spec);
       }
       return null;
     }
@@ -746,7 +866,7 @@
         tiles.push({ x, y, size, seen: seen.slice(0, MOST), near, far, cost: size * size * (seen.length + 2) });
       };
       for (let y = 0; y < FH; y += TILE.big) for (let x = 0; x < FW; x += TILE.big) cut(x, y, TILE.big);
-      return { key, model, tiles, next: 0, cost: tiles.reduce((sum, tile) => sum + tile.cost, 0) };
+      return { key, spec, model, tiles, next: 0, cost: tiles.reduce((sum, tile) => sum + tile.cost, 0) };
     }
 
     // Draws about this many poses' worth. True if it drew anything.
@@ -846,7 +966,7 @@
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disable(gl.SCISSOR_TEST);
       this.stats.drawn++;
-      const at = { tex: this.page, layer: 0, ax: x, ay: y, slot, used: this.clock };
+      const at = { tex: this.page, layer: 0, ax: x, ay: y, slot, spec: job.spec, place: placeOf(job.spec), used: this.clock };
       this.poses.set(job.key, at);
       // The first of a new look takes over from the old one at once.
       const shown = this.shown;
@@ -873,9 +993,18 @@
   window.makeLiveSheet = function makeLiveSheet(ctx) {
     if (!ctx.gpu || new URLSearchParams(location.search).get("live") === "0") return null;
     try {
-      const live = new LiveCharacter(ctx.gl);
+      const live = new LiveCharacter(ctx.gl), width = W * ROW_WIDTH * ROWS_ACROSS, height = H * Math.ceil(ROWS.length / ROWS_ACROSS);
       return {
-        live, width: W * ROW_WIDTH * ROWS_ACROSS, height: H * Math.ceil(ROWS.length / ROWS_ACROSS),
+        live, width, height, softSpec, seatSpec,
+        // The same for the pose given to softly, wherever on a sheet it's asked for.
+        soft: {
+          live, width, height,
+          get complete() { return live.complete; },
+          entry(sx, sy) {
+            const at = live.softEntry();
+            return at && { tex: at.tex, layer: at.layer, ax: at.ax, ay: at.ay, sx, sy, w: W, h: H };
+          },
+        },
         get complete() { return live.complete; },
         entry(sx, sy) {
           const across = Math.round(sx / W);
@@ -888,5 +1017,5 @@
       return null;
     }
   };
-  window.SatneLive = { LiveCharacter, ROWS, KEYS };
+  window.SatneLive = { LiveCharacter, ROWS, KEYS, softSpec, keyOf, apart: (a, b) => apart(placeOf(a), placeOf(b)), FINE };
 })();

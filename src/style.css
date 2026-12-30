@@ -452,7 +452,7 @@ footer a { color: #cfe3ee; }
   body:not(.menu) #card.keypad.letters { width: min(680px, calc(100vw - 16px)); max-width: none; margin-bottom: 4px; padding: 8px 10px; }
 }
 /* A phone lying sideways: Sulje beside the answer, so that the keys and a little of the game fit the low screen. */
-@media (min-width: 700px) and (max-height: 420px) {
+@media (orientation: landscape) and (max-height: 420px) {
   body:not(.menu) #card.keypad.letters { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
   body:not(.menu) #card.keypad.letters .sum { order: 0; flex: 1; width: auto; min-height: 34px; margin-bottom: 4px; padding: 2px 10px; }
   body:not(.menu) #card.keypad.letters #lesson-close { order: 1; margin: 0 0 4px; padding: 6px 16px; }
@@ -660,6 +660,35 @@ main #card.keypad { padding: 14px; border-radius: 20px; color: #14213d; backgrou
   #card.keypad .keys button { min-height: 48px; }
   #card.keypad.letters .key-row button { min-height: 40px; }
 }
+/* Where the keys lie over the game, it shows through them: the board above all. The answer and OK stay solid enough to find at once. */
+@media (min-width: 700px), (orientation: landscape) and (max-height: 420px) {
+  body:not(.menu) main #card.keypad { background: rgba(253, 246, 227, 0.3); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
+  body:not(.menu) #card.keypad .keys button { background: rgba(255, 255, 255, 0.76); box-shadow: 0 2px 0 rgba(120, 104, 66, 0.45); text-shadow: 0 0 4px #fff, 0 0 2px #fff; }
+  body:not(.menu) #card.keypad .keys button[data-key="⌫"] { background: rgba(236, 227, 200, 0.7); }
+  body:not(.menu) #card.keypad .keys button[data-key="OK"] { background: rgba(33, 124, 58, 0.9); box-shadow: 0 2px 0 rgba(20, 80, 36, 0.7); text-shadow: none; }
+  body:not(.menu) #card.keypad .keys button:active { background: #fff; }
+  body:not(.menu) #card.keypad .sum { background: rgba(255, 255, 255, 0.85); }
+  body:not(.menu) #card.keypad #lesson-close { background: rgba(236, 227, 200, 0.88); }
+  body.seated:has(#card.keypad) #t-use { visibility: hidden; } /* nothing to raise a hand for while answering */
+  body:not(.menu) #card.keypad .note:not(:empty) { padding: 2px 10px; border-radius: 10px; background: rgba(253, 246, 227, 0.92); }
+}
+/* On a low screen, such as a phone lying sideways with the browser's bars showing, the numbers stand beside the answer at the left edge: below
+   it, OK was under the screen's edge. The board stays in sight. */
+@media (orientation: landscape) and (max-height: 380px) {
+  body:not(.menu) main #card.keypad:not(.letters) { position: fixed; z-index: 20; left: 8px; bottom: 4px; display: grid; grid-template-columns: auto auto; align-items: center; gap: 6px 10px;
+    width: auto; max-width: none; min-height: 0; margin: 0; padding: 8px 10px; }
+  body:has(#card.keypad) #stick:not(.active) { visibility: hidden; } /* it showed through the keys */
+  body:not(.menu) #card.keypad:not(.letters) .sum { grid-column: 1; min-width: 64px; min-height: 40px; margin: 0; padding: 2px 10px; }
+  body:not(.menu) #card.keypad:not(.letters) .note { grid-column: 1; max-width: 120px; font-size: 13px; line-height: 1.15; }
+  body:not(.menu) #card.keypad:not(.letters) :is(#lesson-close, #hear-price) { grid-column: 1; max-width: 120px; margin: 0; padding: 8px 12px; }
+  body:not(.menu) #card.keypad:not(.letters) .keys { grid-area: 1 / 2 / span 4; grid-template-columns: repeat(3, 58px); gap: 6px; margin: 0; }
+  body:not(.menu) #card.keypad:not(.letters) .keys button { min-height: clamp(36px, calc((100vh - 46px) / 4), 50px); }
+}
+/* On a small phone the letters lie over the game's lower edge, where a wider one has them too. */
+@media (orientation: landscape) and (max-height: 420px) and (max-width: 699px) {
+  body:not(.menu) main #card.keypad.letters { position: fixed; z-index: 20; left: 8px; right: 8px; bottom: 4px; box-sizing: border-box; min-height: 0; margin: 0; padding: 6px 8px; }
+  body:not(.menu) #card.keypad.letters .key-row button { min-height: 36px; }
+}
 #prompt.quest .badge.appearing { animation: badge-pop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1); }
 @keyframes badge-pop { from { transform: scale(0.4); } }
 .paper-list .list-shadow { width: auto; height: 0.9em; margin-right: 6px; vertical-align: -0.1em; filter: brightness(0) opacity(0.6); animation: badge-pop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1); }
@@ -847,6 +876,8 @@ body.touch-ui #prompt.quest .badge canvas { max-width: 34px; max-height: 30px; }
 body.touch-ui #prompt.quest .ask { flex: 1 1 auto; min-width: 90px; }
 body.touch-ui #prompt.quest .target { font-size: 26px; white-space: nowrap; }
 body.touch-ui #prompt.quest .ask b { font-size: 15px; }
+body.touch-ui #hear-again { flex: none; min-width: 44px; padding: 4px 10px; }
+body.touch-ui #hear-again .words { display: none; }
 body.touch-ui #prompt.quest .slots { flex-wrap: nowrap; gap: 3px; }
 body.touch-ui #prompt.quest .slot { flex: none; width: 20px; height: 20px; }
 body.touch-ui #prompt.quest .slot canvas { max-width: 16px; max-height: 14px; }
@@ -871,6 +902,7 @@ body.touch-ui.seated:not(.menu) #prompt.quest { width: max-content; max-width: c
 body.touch-ui.seated #prompt.quest .ask { min-width: 0; }
 body.touch-ui.seated #prompt.quest .ask b { font-size: 13px; line-height: 1.15; }
 body.touch-ui.seated #prompt.quest .badge { width: 34px; height: 34px; font-size: 15px; }
+body.touch-ui.seated #prompt.quest .badge { font-weight: 800; }
 body.touch-ui.seated #prompt.quest .slots { display: none; }
 #corner #fullscreen { order: -2; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; color: #fff;
   background: rgba(14, 26, 44, 0.82); font-size: 18px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); pointer-events: auto; }

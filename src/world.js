@@ -43,6 +43,16 @@ const pick = (list, value) => list[Math.floor(value * list.length) % list.length
 // Draws row by row, so a thing bends and squashes instead of sliding as one
 // picture: the bottom stays put, the top leans, and height changes with squash.
 const LEAN_BANDS = 5;
+// How far each band of something leaning is moved over: [from row, to row, by how much].
+function leanBands(lean, rows) {
+  const bands = Math.min(LEAN_BANDS, rows), list = [];
+  for (let band = 0; band < bands; band++) {
+    const from = Math.round((band * rows) / bands), to = Math.round(((band + 1) * rows) / bands);
+    list.push([from, to, Math.round(lean * (1 - (from + to) / 2 / rows) * CANVAS_DETAIL) / CANVAS_DETAIL]);
+  }
+  return list;
+}
+
 function drawLiving(image, x, y, { lean = 0, squash = 0, flip = false } = {}) {
   const rows = image.height;
   // Row by row as always, each taken from the finer picture where the place is drawn finer.
@@ -53,12 +63,7 @@ function drawLiving(image, x, y, { lean = 0, squash = 0, flip = false } = {}) {
   if (!squash && !flip) {
     const bands = Math.min(LEAN_BANDS, rows);
     if (ctx.gpu) {
-      const list = [];
-      for (let band = 0; band < bands; band++) {
-        const from = Math.round((band * rows) / bands), to = Math.round(((band + 1) * rows) / bands);
-        list.push([from, to, Math.round(lean * (1 - (from + to) / 2 / rows) * CANVAS_DETAIL) / CANVAS_DETAIL]);
-      }
-      ctx.drawBands(source, x, y, image.width, rows, list);
+      ctx.drawBands(source, x, y, image.width, rows, leanBands(lean, rows));
       return;
     }
     for (let band = 0; band < bands; band++) {
@@ -321,6 +326,17 @@ function blockImage(tile, seed) {
   return blockImages.get(key);
 }
 
+// How far over its foot a tree is in its picture, as tools/make_forest.py has it: it's drawn that much lower, to stand where its shadow starts
+// and where its trunk is in the way.
+const treeFoot = (image) => image.width / 4 + 1;
+// The trees in sight as 3D models, just before the world is drawn: src/gl/trees3d.js.
+function drawTrees3d(now) {
+  if (trees3d?.state !== "ready") return;
+  if (placeName !== "forest") { trees3d.rest(); return; }
+  const camX = cam.x, camY = cam.y;
+  trees3d.frame(treeMap.filter((t) => t.name && t.x + 40 > camX && t.x - 40 < camX + VIEW_W && t.y + 12 > camY && t.y - 125 < camY + VIEW_H), now, CANVAS_DETAIL, calmWind.matches);
+}
+
 // The forest's trees come from tools/make_forest.py, one kind to each part of the map: width and height in the world's pixels.
 // Must match TREES there. The picture itself is fine, at FOREST_DETAIL, and the plain one only holds its size in the world.
 const FOREST_DETAIL = 4;
@@ -445,8 +461,9 @@ function placeThings() {
       const y = isoY(tx, ty) + HH + Math.round((noise(tx + 2, ty) - 0.5) * 5);
       const a = (x - OX) / HW, b = (y - TOP_PAD) / HH;
       // How far a trunk keeps the character off: the forest's big pines, spruces and birches more than the small trees under them.
+      const which = Math.floor(noise(tx, ty * 3) * choices.length) % choices.length;
       const trunk = treeKinds ? { P: 0.26, S: 0.24, B: 0.2 }[treeKinds[ty][tx]] : undefined;
-      list.push({ tx, ty, image: choices[Math.floor(noise(tx, ty * 3) * choices.length) % choices.length], x, y, mx: (a + b) / 2, my: (b - a) / 2, trunk });
+      list.push({ tx, ty, image: choices[which], x, y, mx: (a + b) / 2, my: (b - a) / 2, trunk, ...(treeKinds && { name: `${treeKinds[ty][tx]}-${which}`, turned: Math.floor(noise(tx + 5, ty + 9) * 4), foot: treeFoot(choices[which]) }) }); // turned as in tree_list() in tools/make_forest.py
     }
   }
   return list;
@@ -1115,7 +1132,10 @@ function chooseCanvasDetail() {
       VIEW_W = Math.floor(roomX / step);
       VIEW_H = Math.floor(roomY / step);
     } else {
-      [step, detail] = SCREEN_STEPS.find(([size]) => size <= Math.min(roomX / VIEW_W, roomY / VIEW_H)) ?? SCREEN_STEPS.at(-1);
+      const most = Math.min(roomX / VIEW_W, roomY / VIEW_H);
+      [step, detail] = SCREEN_STEPS.find(([size]) => size <= most) ?? SCREEN_STEPS.at(-1);
+      // On a phone the whole height is used: with the browser's bars showing, a whole step left the room tiny, and no space for the question.
+      if (TOUCH_UI && most > step) step = Math.floor(most * 50) / 50;
     }
     screenStep = step;
     zoomButtons.hidden = !WIDE_VIEW_PLACES.has(viewPlace);
@@ -1128,7 +1148,7 @@ function chooseCanvasDetail() {
     const wide = canvas.parentElement?.clientWidth || Math.min(window.innerWidth, 720);
     CANVAS_DETAIL = Math.max(2, Math.min(mostDetail, Math.ceil((wide * ratio) / VIEW_W)));
   }
-  canvas.classList.toggle("crisp", screenStep > CANVAS_DETAIL); // stretched to fit, so kept hard-edged rather than smeared
+  canvas.classList.toggle("crisp", Math.floor(screenStep) > CANVAS_DETAIL); // stretched to fit, so kept hard-edged rather than smeared
 }
 
 function fitCanvas() {
@@ -1182,7 +1202,8 @@ function keepItSmooth(now) {
   smoothQuick = false;
   if (CANVAS_DETAIL > 2 && (smoothFrames * 1000) / (now - smoothFrom) < SMOOTH.fps) {
     // Half the size if it divides evenly, as each pixel then is exactly two of the screen's.
-    mostDetail = screenStep && screenStep % 2 === 0 && CANVAS_DETAIL > screenStep / 2 ? screenStep / 2 : CANVAS_DETAIL === 3 ? 2 : Math.max(2, CANVAS_DETAIL - 1);
+    const whole = Math.floor(screenStep);
+    mostDetail = whole && whole % 2 === 0 && CANVAS_DETAIL > whole / 2 ? whole / 2 : CANVAS_DETAIL === 3 ? 2 : Math.max(2, CANVAS_DETAIL - 1);
     fitCanvas();
   }
   smoothFrom = now;
@@ -1562,6 +1583,28 @@ const chooseDogBreed = () => { const breeds = Object.keys(DOG_BREEDS); dogBreed 
 function askForSheet(sprite) {
   if (window.MAHTTE_ANIMALS?.[sprite] && !bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new FetchedPicture()), { src: `art/animals/${sprite}.png`, usedAt: placesOpened }));
 }
+// The pictures on the forest animals' word cards, all in one small file (make_cards() in tools/make_animals.py): with the animals in 3D,
+// nothing else needs their big sheets. Unpacked while cards are being made, and packed again soon after.
+const CARDS_REST_MS = 5000;
+let animalCards = null, cardsRest = 0;
+const askForCards = () => (animalCards ??= Object.assign(tryWhenOnline(new FetchedPicture()), { src: "art/animals/cards.png" }));
+const hasCard = (name) => !!window.MAHTTE_ANIMAL_CARDS?.[name] && !askForCards().failed;
+// An animal's card picture, or null for the moment it takes to load.
+function animalCard(name, detail) {
+  if (!animalCards.source) {
+    animalCards.open();
+    return null;
+  }
+  clearTimeout(cardsRest);
+  cardsRest = setTimeout(() => animalCards.close(), CARDS_REST_MS);
+  const [x, y, w, h] = window.MAHTTE_ANIMAL_CARDS[name], scale = detail / BAKED_DETAIL;
+  const c = Object.assign(document.createElement("canvas"), { width: Math.ceil(w * scale), height: Math.ceil(h * scale) });
+  const g = c.getContext("2d", READ_BACK);
+  g.imageSmoothingQuality = "high";
+  g.drawImage(animalCards.source, x, y, w, h, 0, 0, c.width, c.height);
+  c.detail = detail;
+  return c;
+}
 // What isn't see-through in a picture, as x, y, w, h, or null if all of it is.
 function opaqueBox({ data, width, height }) {
   let x0 = width, y0 = height, x1 = -1, y1 = -1;
@@ -1618,7 +1661,8 @@ function bakedAnimal(sprite, facing, frame) {
     // forest round's loading.
     if (tight && ctx.gpu) c.trim = info.cells ? { x: 0, y: 0, w: c.width, h: c.height } : opaqueBox(g.getImageData(0, 0, c.width, c.height));
     modelImages.set(key, c);
-    cutTheRest(sprite);
+    if (animals3d?.ready(sprite)) bakedSheets.get(sprite)?.close(); // in 3D, the rest are hardly ever needed
+    else cutTheRest(sprite);
   }
   return modelImages.get(key);
 }
@@ -1850,6 +1894,8 @@ function paintCarried(cx, cy, [dx, dy]) {
   ctx.restore();
 }
 
+// For players whose device asks for less movement, the trees and the grass stand still.
+const calmWind = matchMedia("(prefers-reduced-motion: reduce)");
 // The forest's ground, in pieces from tools/make_forest.py that load as they come near. Only the river and a little grass move, gently.
 const FOREST_CHUNK = 512 / FOREST_DETAIL; // in the world's pixels
 const MADE_GROUNDS = { forest: { folder: "art/forest", back: "#14302a" }, store: { folder: "art/store", back: "#191614" }, classroom: { folder: "art/classroom", back: "#191614" }, lesson: { folder: "art/lesson", back: "#191614" }, library: { folder: "art/library", back: "#191614" }, home: { folder: "art/home", back: "#191614" }, city: { folder: "art/city", back: "#23262c" }, gearstore: { folder: "art/gearstore", back: "#191614" } };
@@ -1910,7 +1956,7 @@ function paintForestLife(now, seen) {
   ctx.fillStyle = "#4a8f49";
   for (const { x, y } of inView) ctx.fillRect(x, y - 1.5, 0.5, 2);
   ctx.fillStyle = "#a4d67a";
-  for (const { x, y, time } of inView) ctx.fillRect(x + Math.sin(now / 2200 + time) * 0.45, y - 3, 0.5, 1.75);
+  for (const { x, y, time } of inView) ctx.fillRect(x + (calmWind.matches ? 0 : Math.sin(now / 2200 + time) * 0.45), y - 3, 0.5, 1.75);
 }
 
 // With #fps on the address, how many pictures a second are being drawn, for trying out how fast the game runs.
@@ -1999,7 +2045,7 @@ function drawWorldNow(now) {
       for (let i = 0; i < 5; i++) ctx.fillRect(cx - 12 + drift + i, cy + WATER_DROP + 1 + s + Math.floor((drift + i) / 2), 1, 1);
       if (Math.floor(now / 420 + s) % 3 === 0) { ctx.fillStyle = "#e4f6ff"; ctx.fillRect(cx - 3 + s * 2, cy + WATER_DROP + 7 + s, 2, 1); }
     } else if (tile === "g" && noise(tx, ty + 30) > 0.72) {
-      const sway = Math.sin(now / 520 + tx * 1.7 + ty * 0.9) > 0.1 ? 1 : 0;
+      const sway = !calmWind.matches && Math.sin(now / 520 + tx * 1.7 + ty * 0.9) > 0.1 ? 1 : 0;
       const x = cx - 4 + Math.floor(noise(tx, ty + 31) * 9), y = cy + 5 + Math.floor(noise(tx + 31, ty) * 5);
       ctx.fillStyle = "#3c7a3c"; ctx.fillRect(x, y, 1, 2);
       ctx.fillStyle = "#8fd06e"; ctx.fillRect(x + sway, y - 2, 1, 2);
@@ -2018,14 +2064,15 @@ function drawWorldNow(now) {
   const lookedFor = placeName === "forest" ? objects.map((o) => [o.x + o.y + 1, isoX(o.x + 0.5, o.y + 0.5), isoY(o.x + 0.5, o.y + 0.5)]) : [];
   for (const t of treeMap) {
     // Only what can reach the view, with room for its lean. Tall trees were too many of those to draw just in case.
-    if (t.block ? !seen(t.x, t.y, 70) : t.x + t.image.width / 2 + 3 < camX || t.x - t.image.width / 2 - 3 > camX + VIEW_W || t.y + 4 < camY || t.y - t.image.height > camY + VIEW_H) continue;
+    if (t.block ? !seen(t.x, t.y, 70) : t.x + t.image.width / 2 + 3 < camX || t.x - t.image.width / 2 - 3 > camX + VIEW_W || t.y + 4 + (t.foot ?? 0) < camY || t.y - t.image.height > camY + VIEW_H) continue;
     // In front of the character and covering them, a tree turns see-through.
-    const left = t.x - t.image.width / 2, top = t.y + 2 - t.image.height + (t.made ? t.made[5] / 4 : 0);
+    const left = t.x - t.image.width / 2, top = t.y + 2 - t.image.height + (t.foot ?? 0) + (t.made ? t.made[5] / 4 : 0);
     // Not in the store: there a shelf, a crate or a sign in front of the character stays solid and hides them, as it would (user, 2026-11-09).
     const covers = placeName !== "store" && !"CMETHXZD".includes(MAP[t.ty]?.[t.tx]) && t.mx + t.my > me.x + me.y && footX + 8 > left && footX - 8 < left + t.image.width && footY > top && footY - 30 < t.y;
     // In the forest, an animal behind a tree shows through it too, as there it's what's being looked for.
     const hidesThing = !t.block && lookedFor.some(([depth, ox, oy]) => depth < t.mx + t.my && ox + 8 > left && ox - 8 < left + t.image.width && oy > top && oy - 16 < t.y);
-    if (t.image.fine && !fittedFine(t.image)) continue; // a tree's picture still loading; a doubled block's is a canvas, ready at once
+    const in3d = t.name && trees3d?.of(t.name, t.turned);
+    if (!in3d && t.image.fine && !fittedFine(t.image)) continue; // a tree's picture still loading; a doubled block's is a canvas, ready at once
     const madeBox = t.made && [t.x - 16 + t.made[4] / 4, t.y - 62 + t.made[5] / 4, t.x - 16 + (t.made[4] + t.made[2]) / 4, t.y - 62 + (t.made[5] + t.made[3]) / 4];
     (t.made ? madeTilesNow : scene).push({ d: t.mx + t.my, box: madeBox, paint: () => {
       if (covers || hidesThing) ctx.globalAlpha = placeName === "forest" ? 0.1 : placeName === "store" ? 0.3 : 0.5;
@@ -2050,10 +2097,13 @@ function drawWorldNow(now) {
         else ctx.drawImage(t.image, t.x - 16, t.y + 2 - t.image.height);
       } else {
         // In the forest the wind is slow and each tree keeps to its own time: lively, but not enough to make anyone queasy.
-        const wind = placeName === "forest"
+        const wind = calmWind.matches ? 0 : placeName === "forest"
           ? (Math.sin(now / 2600 + t.tx * 2 + t.ty) + Math.sin(now / 1100 + t.tx) * 0.25) * 0.8
           : (Math.sin(now / 1300 + t.tx * 2 + t.ty) + Math.sin(now / 470 + t.tx) * 0.4) * 1.4;
-        drawLiving(t.image, t.x - Math.floor(t.image.width / 2), t.y + 2 - t.image.height, { lean: wind });
+        if (in3d) {
+          const [left, up] = in3d.room, w = in3d.picture.width / CANVAS_DETAIL, h = in3d.picture.height / CANVAS_DETAIL;
+          ctx.drawBands(in3d.picture, onScreen(t.x) - left, onScreen(t.y) - up, w, h, leanBands(wind, h));
+        } else drawLiving(t.image, t.x - Math.floor(t.image.width / 2), t.y + 2 - t.image.height + (t.foot ?? 0), { lean: wind });
         if (placeName === "camp") campRim(t.image, 0, 0, t.image.width, t.image.height, t.x - Math.floor(t.image.width / 2), t.y + 2 - t.image.height, t.image.width, t.image.height, t.mx, t.my);
       }
       ctx.lit = true;
@@ -2187,6 +2237,23 @@ function drawWorldNow(now) {
         // One whose feet stay where they're put moves as finely as the picture allows: in whole pixels of the world they'd shake.
         const fine = pacesOf(o)?.walk ? CANVAS_DETAIL : 1, at = (v) => Math.round(v * fine) / fine;
         ctx.globalAlpha = o.fade ?? 1;
+        const live = o.drawSprite ? null : animals3d?.of(o); // drawn in 3D just before this (drawAnimals3d in src/game.js)
+        if (live) {
+          const exact = (v) => Math.round(v * CANVAS_DETAIL) / CANVAS_DETAIL, left = exact(cx) - MODEL_ANCHOR.x, top = exact(cy) - MODEL_ANCHOR.y;
+          const sun = live.shadeCell && ctx.light ? ctx.sunHere(cx, cy) : 0, [across, down] = ctx.light?.shadowStep ?? [0, 0];
+          if (sun > 0.05) {
+            ctx.shadowPaint = 0.42 * sun * Math.max(0.4, 1 - live.lift / 60); // paler from high up, and further off
+            paintImage(live.shade, left + across * live.lift, top + down * live.lift);
+          }
+          paintImage(live.picture, left, exact(top - live.lift));
+          if (pose.asleep) paintSleepZ(cx, cy, now, o.phase);
+          ctx.globalAlpha = 1;
+          return;
+        }
+        if (roundLoading && animals3d?.has(bakedName(o.word.sprite, o.word.colour))) { // its model is on its way: its big sheet isn't asked for meanwhile
+          ctx.globalAlpha = 1;
+          return;
+        }
         if (ctx.gpu && !pose.lift && !onWater) ctx.casting = true; // standing on the ground, it has a shadow in the light
         paintImage(modelImage(o.drawSprite ?? o.word.sprite, pose.facing, pose.frame, pose.head, o.word.colour), at(cx) - MODEL_ANCHOR.x, at(cy) - MODEL_ANCHOR.y - pose.lift - bob);
         if (pose.asleep) paintSleepZ(cx, cy, now, o.phase);
@@ -2214,7 +2281,7 @@ function drawWorldNow(now) {
   });
   for (const thing of storeLife(now)) {
     const cx = onScreen(isoX(thing.x, thing.y)), cy = onScreen(isoY(thing.x, thing.y) + HH - (thing.lift || 0));
-    if (!seen(cx, cy)) continue;
+    if (!seen(cx, cy) || (thing.coming && !thing.live)) continue;
     scene.push({ d: thing.d ?? thing.x + thing.y + 1 + (thing.order || 0), box: [cx - 22, cy - 60, cx + 22, cy + 10], paint: () => {
       ctx.globalAlpha = (thing.alpha ?? 1) * 0.34;
       if (thing.shadow) {
@@ -2237,6 +2304,11 @@ function drawWorldNow(now) {
         return;
       }
       if (ctx.gpu) ctx.casting = true; // the GPU lays their shadow in the light
+      if (thing.live) { // drawn in 3D just before this, with what they carry (drawPeople3d in src/game.js)
+        paintImage(thing.live.picture, cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
+        ctx.globalAlpha = 1;
+        return;
+      }
       if (thing.turns) paintTurning(`${thing.sprite}-${thing.carrying}`, thing.facing, thing.frame, cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
       else paintImage(modelImage(thing.sprite, thing.facing, thing.frame, thing.facing, thing.carrying), cx - MODEL_ANCHOR.x, cy - MODEL_ANCHOR.y);
       const carried = carriedImage(thing.sprite, thing.facing, thing.frame, thing.carrying);
@@ -2326,6 +2398,11 @@ function drawWorldNow(now) {
   } else {
     sheet = sheetFor(look);
     row = DIAGONAL_ROWS + ((me.moving ? 2 : 0) + (facingName.startsWith("N") ? 1 : 0)) * 5 + sway + 2;
+  }
+  // Between two of those poses, in turning and in how the cloth hangs, where the character is drawn live (moveSoftly in src/game.js).
+  if (limber.on) {
+    sheet = liveSheet.soft;
+    flip = !me.sittingOn && limber.turned < 0;
   }
   if (!me.hidden) scene.push({ d: me.x + me.y, box: [footX - 20, footY - 46, footX + 20, footY + 10], paint: () => {
     // Sitting, the drawing already has them at seat height.
