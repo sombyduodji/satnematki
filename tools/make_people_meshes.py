@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Make the stores' people, the teachers and the classmates of tools/make_mahtte.py into 3D models with moving parts, art/animals/person_<name>.mesh, that src/gl/people3d.js
-draws live, and what they carry into art/animals/person_things.mesh, once for them all.
+"""Make the stores' people, the teachers and the classmates of tools/make_mahtte.py into 3D models with moving parts, art/animals/person_<name>.model, that src/gl/people3d.js
+draws live, and what they carry into art/animals/person_things.model, once for them all.
 
 The shapes, their paint and their three tones of light are the same as in the sheets. Every part belongs to one bone and moves with it: the
 thighs, shins, shoes, arms and hands, the head, a stick, a skirt, and the body with the rest. The eyes and mouth are a patch of finer points over
 the face.
 
-The file is packed with deflate: how long the text is, the text (JSON), then the points a column at a time, as that packs best: x, y and z in
-1/256 as what's added to the point before (two bytes, the low ones first), the bone, when it shows, the normal (int8) and which of the text's
-colours it has, each a dark, a middle and a light tone. Last the triangles' corners, each as what's added to the one before.
+The file is packed by tools/model_file.py. After x, y and z, a point has the bone, when it shows, the normal (int8) and which of the text's
+colours it has, each a dark, a middle and a light tone.
 
 Usage: python3 tools/make_people_meshes.py [name ...]
 """
 import json
 import sys
-import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -23,6 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_mahtte as P  # noqa: E402
 from make_meshes import surface  # noqa: E402
+from model_file import packed  # noqa: E402
 
 TEACHERS = ("teacher", "teacher_blue", "teacher_red")
 TEACHER_STEPS = 1.6  # to a tile: she walks fast
@@ -250,14 +249,9 @@ class Model:
             one[2] += sum(t.size for t in self.all)
         colours, which = np.unique(v["tones"].reshape(-1, 9), axis=0, return_inverse=True)
         assert len(colours) <= 256, len(colours)
-        about = {**about, "points": self.count, "corners": int(corners.size), "ranges": self.ranges, "colours": colours.tolist()}
-        text = json.dumps(about, separators=(",", ":"), default=float).encode()
-        def added(values):  # the low bytes and then the high ones
-            more = np.diff(values.astype(int), prepend=0).astype("<u2")
-            return (more & 255).astype("u1").tobytes() + (more >> 8).astype("u1").tobytes()
-        columns = [added(v["at"][:, i]) for i in range(3)] + [v["bone"].tobytes(), v["shows"].tobytes()] + [v["normal"][:, i].tobytes() for i in range(3)] + [which.astype("u1").tobytes(), added(corners)]
-        file = zlib.compress(np.uint32(len(text)).astype("<u4").tobytes() + text + b"".join(columns), 9)
-        (P.ROOT / f"art/animals/person_{name}.mesh").write_bytes(file)
+        about = {**about, "ranges": self.ranges, "colours": colours.tolist()}
+        file = packed(about, v["at"], [v["bone"], v["shows"], *v["normal"].T, which.astype("u1")], corners)
+        (P.ROOT / f"art/animals/person_{name}.model").write_bytes(file)
         full, light = (sum(t.size for t in one) // 3 for one in (self.all, self.light))
         return f"{name}: {self.count} points, {full} triangles ({light} light), {round(len(file) / 1024)} KB"
 

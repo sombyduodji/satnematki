@@ -630,18 +630,34 @@ function lessonPaintBubble({ rows, wide, high, top, left, below, inView, x }) {
   // The tail points at who is speaking, from whichever side the bubble is on.
   const edge = below ? top : top + high, way = below ? -1 : 1;
   ctx.save();
-  ctx.fillStyle = "#1f2a38";
-  ctx.beginPath();
-  ctx.roundRect(left - 1, top - 1, wide + 2, high + 2, 5);
-  if (inView) {
-    ctx.moveTo(x - 4, edge);
-    ctx.lineTo(x, edge + 6 * way);
-    ctx.lineTo(x + 4, edge);
+  if (window.SATNE_SOFT) { // ?look=soft: no dark line, but a shadow under it and a thin warm edge
+    const shape = (grow, dy, colour) => {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      ctx.roundRect(left - grow, top - grow + dy, wide + grow * 2, high + grow * 2, 5.5 + grow);
+      if (inView) {
+        ctx.moveTo(x - 3.5 - grow, edge - way + dy);
+        ctx.lineTo(x, edge + (4.5 + grow * 1.4) * way + dy);
+        ctx.lineTo(x + 3.5 + grow, edge - way + dy);
+      }
+      ctx.fill();
+    };
+    for (const grow of [1.8, 1.2, 0.6]) shape(grow, 1, "rgba(30, 24, 40, 0.1)");
+    shape(0.35, 0, "#dccfae");
+  } else {
+    ctx.fillStyle = "#1f2a38";
+    ctx.beginPath();
+    ctx.roundRect(left - 1, top - 1, wide + 2, high + 2, 5);
+    if (inView) {
+      ctx.moveTo(x - 4, edge);
+      ctx.lineTo(x, edge + 6 * way);
+      ctx.lineTo(x + 4, edge);
+    }
+    ctx.fill();
   }
-  ctx.fill();
   ctx.fillStyle = "#fffdf4";
   ctx.beginPath();
-  ctx.roundRect(left, top, wide, high, 4);
+  ctx.roundRect(left, top, wide, high, window.SATNE_SOFT ? 5.5 : 4);
   if (inView) {
     ctx.moveTo(x - 3, edge - way);
     ctx.lineTo(x, edge + 4 * way);

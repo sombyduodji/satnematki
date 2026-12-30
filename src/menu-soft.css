@@ -1,0 +1,208 @@
+/* ?look=soft: the menus as in the same makers' other apps: fells and snow at the top, white cards, and rounded buttons. With the device's
+   dark theme it's night there. Everything here is under .soft-look (src/gl/switch.js), and most of it only gives src/menu.css other colours. */
+#land { display: none; }
+.soft-look body.menu {
+  --page: #f3f6fb; --panel: #fff; --leaf: #eef2f9; --leaf-hover: #e0e8f5; --edge: #dbe3f0; --night: #fff; --text: #12305a; --soft: #52627e;
+  --gold: #7a5600; --good: #176b3b; --track: #e4eaf4; --picked: #fff; --glass: rgba(255, 255, 255, 0.86); --glass-text: #12305a; --ring: #0d3f8f;
+  --card-shadow: 0 3px 12px rgba(27, 53, 92, 0.13); --tint-gold: #ffefc2; --tint-blue: #dde7fb; --tint-green: #d9efe0; --tint-red: #fde0e2; --ink-blue: #0d3f8f; --ink-red: #b01622;
+  --sky: linear-gradient(#8fcbea, #fdebc8); --far: #a9c6dc; --middle: #7fa8c6; --near: #557f9f; --snow: #f3f6fb; --cloth: #fff7e6; --door: #c98a3c;
+  --land: 212px;
+}
+@media (prefers-color-scheme: dark) {
+  .soft-look body.menu {
+    --page: #0f1729; --panel: #1a2742; --leaf: #24345a; --leaf-hover: #2e4170; --edge: #2f4068; --night: #1a2742; --text: #fff; --soft: #b4c2dc;
+    --gold: #f7d76a; --good: #8fdcab; --track: #111c33; --picked: #3a4d78; --glass: rgba(24, 40, 74, 0.82); --glass-text: #fff; --ring: #f7c919;
+    --card-shadow: 0 3px 12px rgba(0, 0, 0, 0.3); --tint-gold: #40381f; --tint-blue: #2b3c66; --tint-green: #20402f; --tint-red: #472a36; --ink-blue: #a9c4ff; --ink-red: #ff9fae;
+    --sky: linear-gradient(#0b1d3f, #1f4e79); --far: #2b4a78; --middle: #1e3a63; --near: #142b4d; --snow: #0f1729; --cloth: #e6d9bd; --door: #ffb531;
+  }
+}
+html.soft-look:has(body.menu) { background: #f3f6fb; }
+@media (prefers-color-scheme: dark) { html.soft-look:has(body.menu) { background: #0f1729; } }
+.soft-look body.menu { position: relative; min-height: 100vh; background: var(--page); }
+.soft-look body.menu::before { display: none; }
+.soft-look body.menu main { position: relative; z-index: 1; }
+
+/* The fells. */
+.soft-look body.menu #land { display: block; position: absolute; inset: 0 0 auto; height: var(--land); overflow: hidden; background: var(--sky); }
+#land .fells { position: absolute; left: 0; bottom: -1px; width: 100%; height: 78%; }
+#land .far { fill: var(--far); } #land .middle { fill: var(--middle); } #land .near { fill: var(--near); } #land .snow { fill: var(--snow); }
+#land .sun { position: absolute; left: 56%; top: 26px; width: 52px; height: 52px; border-radius: 50%; background: #fff3cd; }
+#land .lights { display: none; position: absolute; inset: 0; width: 100%; height: 100%; }
+#land .lavvu { position: absolute; right: 112px; bottom: 6px; height: 92px; }
+#land .poles { fill: none; stroke: #5b3f26; stroke-width: 2; stroke-linecap: round; } #land .cloth { fill: var(--cloth); } #land .door { fill: var(--door); }
+@media (prefers-color-scheme: dark) { #land .sun { display: none; } #land .lights { display: block; } #land .poles { stroke: #8a6a48; } }
+
+/* All pages. */
+.soft-look #card.places button:focus-visible, .soft-look body.menu #card.chooser button:focus-visible { outline-color: var(--ring); }
+.soft-look body.menu .chip { color: var(--glass-text); background: var(--glass); border-radius: 99px; }
+.soft-look body.menu .chip:hover { background: var(--panel); }
+.soft-look .chip em { color: var(--gold); }
+.soft-look body.menu :is(.menu-section, .sami-card, .wb, .saved-players, .choices, .soon, .greeting) { border-radius: 22px; background: var(--panel); box-shadow: var(--card-shadow); }
+.soft-look body.menu .tile { border-radius: 22px; box-shadow: var(--card-shadow); }
+.soft-look .main-menu .tile .title { color: #fff; }
+.soft-look .main-menu .tile .tile-text { padding-top: 44px; background: linear-gradient(rgba(8, 24, 48, 0), rgba(8, 24, 48, 0.78) 70%); }
+.soft-look .levels .tile small { color: var(--soft); }
+.soft-look .levels .example { color: var(--gold); }
+.soft-look #card .levels .tile > canvas { background: #fff; box-shadow: 0 2px 6px rgba(20, 40, 80, 0.25); }
+.soft-look body.menu .menu-section.group { padding: 0; background: none; box-shadow: none; }
+.soft-look body.menu .menu-head { align-items: flex-start; }
+.soft-look body.menu .menu-head h2 { padding-top: 6px; }
+.soft-look body.menu:has(#card.places:not(.main-menu)) { --land: 118px; }
+.soft-look body.menu #card.places:not(.main-menu) > .menu-head { min-height: 92px; }
+.soft-look body.menu:has(#card.places:not(.main-menu)) #land .lavvu { right: max(20px, calc(50vw - 560px)); height: 70px; left: auto; }
+.soft-look body.menu:has(#card.places:not(.main-menu)) #land .sun { left: auto; right: max(86px, calc(50vw - 480px)); top: 34px; }
+.soft-look body.menu footer, .soft-look body.menu footer a { color: var(--soft); }
+.soft-look body.menu #prompt { color: var(--text); }
+
+/* The main menu. On a narrow screen the word book, the language and the settings are a list under the places. */
+.soft-look .menu-bar { min-height: calc(var(--land) - 26px); align-items: flex-start; }
+.soft-look .who h2 { font-size: 30px; overflow-wrap: anywhere; }
+.soft-look #change-player { margin-top: 8px; padding: 8px 14px; border-radius: 99px; font-weight: 700; color: var(--glass-text); background: var(--glass); text-decoration: none; }
+.soft-look #change-player:hover { color: var(--glass-text); background: var(--panel); }
+.soft-look .who .stripe { display: block; width: 120px; height: 5px; margin-top: 12px; border-radius: 9px; background: linear-gradient(90deg, var(--sami-red) 0 25%, var(--sami-green) 25% 50%, var(--sami-yellow) 50% 75%, var(--sami-blue) 75%); }
+.soft-look .menu-picks small { display: none; }
+.soft-look .flags { padding: 2px 6px; border-radius: 14px; background: var(--glass); }
+.soft-look #card .who canvas { filter: drop-shadow(0 3px 2px rgba(0, 0, 0, 0.2)); }
+.soft-look .soon button { color: var(--text); }
+.soft-look .soon button:hover { color: var(--ring); }
+.soft-look .soon button:disabled { color: var(--soft); }
+@media (max-width: 699px) {
+  .soft-look .menu-bar { display: contents; }
+  .soft-look .main-menu .who { order: 0; align-items: flex-start; min-height: calc(var(--land) - 28px); }
+  .soft-look .main-menu .menu-tiles { order: 1; }
+  .soft-look .main-menu .menu-picks { order: 2; }
+  .soft-look .main-menu .menu-low { order: 3; }
+  .soft-look .main-menu .tile .place { object-position: 50% 85%; }
+  .soft-look .main-menu .demo-notice { order: 4; }
+  .soft-look .who h2 { padding-right: 112px; }
+  .soft-look #card .who canvas { position: absolute; top: calc(var(--land) - 138px); right: 14px; width: 80px; height: 133px; }
+  .soft-look .main-menu .flags { position: absolute; top: 12px; right: 14px; }
+  .soft-look .menu-picks { flex-direction: column; align-items: stretch; gap: 0; border-radius: 22px; background: var(--panel); box-shadow: var(--card-shadow); overflow: hidden; }
+  .soft-look body.menu .menu-picks .chip { display: grid; grid-template-columns: 42px 1fr auto auto; gap: 0 14px; min-height: 66px; padding: 10px 16px; border-radius: 0; font-size: 17px; text-align: left; color: var(--text); background: none; }
+  .soft-look body.menu .menu-picks .chip:hover { background: var(--leaf); }
+  .soft-look .menu-picks .chip + .chip { border-top: 1px solid var(--edge); }
+  .soft-look .menu-picks .menu-icon { grid-row: span 2; width: 42px; height: 42px; padding: 9px; border-radius: 12px; color: var(--gold); background: var(--tint-gold); }
+  .soft-look #open-sami .menu-icon { color: var(--ink-blue); background: var(--tint-blue); }
+  .soft-look #open-settings .menu-icon { color: var(--good); background: var(--tint-green); }
+  .soft-look .menu-picks .chip > span:not(.new-badge) { align-self: end; }
+  .soft-look .menu-picks small { display: block; grid-area: 2 / 2; align-self: start; font-size: 14px; font-weight: 400; color: var(--soft); }
+  .soft-look .menu-picks .new-badge { grid-area: 1 / 3 / span 2; }
+  .soft-look .menu-picks .chip::after { content: ""; grid-area: 1 / 4 / span 2; width: 9px; height: 9px; margin-right: 4px; border: solid var(--soft); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+  .soft-look #card.main-menu .menu-picks .chip:focus-visible { outline-offset: -4px; }
+}
+@media (min-width: 700px) {
+  .soft-look body.menu { --land: 164px; }
+  .soft-look .who { align-items: flex-end; }
+  .soft-look .who-text { align-self: flex-start; }
+  .soft-look #card .who canvas { order: 1; width: 72px; height: 120px; margin: 16px 0 0 104px; }
+  .soft-look #land .lavvu { right: auto; left: max(214px, calc(50vw - 366px)); height: 84px; bottom: 14px; }
+  .soft-look #land .sun { left: 34%; }
+  .soft-look .menu-bar { min-height: 146px; }
+}
+
+/* The settings. */
+.soft-look .sami-card .chosen { color: var(--good); }
+.soft-look .sami-card .tag { color: var(--gold); }
+.soft-look .places .toggles { gap: 6px; }
+.soft-look .places .toggle { grid-template-columns: 38px 1fr auto 60px; padding: 8px 12px; border-radius: 16px; background: var(--leaf); }
+.soft-look .places .toggle:hover { background: var(--leaf-hover); }
+.soft-look .places .toggle .pic { place-items: center; width: 38px; height: 38px; border-radius: 12px; color: var(--ink-blue); background: var(--tint-blue); }
+.soft-look .places .toggle[data-toggle=help] .pic { color: var(--gold); background: var(--tint-gold); }
+.soft-look .places .toggle[data-toggle=clock] .pic { color: var(--ink-red); background: var(--tint-red); }
+.soft-look .places .toggle[data-toggle=perf] .pic { color: var(--good); background: var(--tint-green); }
+.soft-look .places .toggle .track { background: #8492aa; }
+.soft-look .places .toggle .knob { color: #5a6780; }
+.soft-look .places .toggle[aria-checked=true] .track { background: var(--sami-green); }
+.soft-look .places .toggle[aria-checked=true] .knob { color: #176b3b; }
+.soft-look .places .segments:has(button), .soft-look #card.chooser .options { gap: 4px; padding: 4px; border-radius: 16px; background: var(--track); }
+.soft-look .places .segments span { padding: 4px 8px 0; }
+.soft-look .places .segments button, .soft-look #card.chooser .options button { border: 0; border-radius: 12px; color: var(--soft); background: none; }
+.soft-look .places .segments button:hover, .soft-look #card.chooser .options button:hover { background: var(--leaf-hover); }
+.soft-look .places .segments button[aria-pressed=true], .soft-look #card.chooser .options button[aria-pressed=true] { color: var(--text); background: var(--picked); box-shadow: 0 1px 5px rgba(27, 53, 92, 0.25); }
+.soft-look .places .speech-switch { color: var(--text); }
+
+/* The word book. */
+.soft-look .wb-bar i { background: var(--sami-green); }
+.soft-look .wb-head .chip { background: var(--leaf); }
+.soft-look .wb-grid .stars { color: #c98a00; }
+.soft-look .wb-grid .stars .off { color: var(--edge); }
+.soft-look .wb-grid button.unfound { background: var(--track); }
+.soft-look .wb-tabs button { border-radius: 99px; }
+
+/* The character and the name. */
+.soft-look body.menu #game-title { color: var(--text); }
+.soft-look body.menu #game-title small { color: var(--soft); }
+.soft-look body.menu:has(#card:not(.places)) { --land: 262px; }
+.soft-look body.menu #card.chooser { padding: 0; background: none; border-radius: 0; }
+.soft-look #card.chooser :is(.choices, .saved-players) { padding: 16px; }
+.soft-look #card.chooser .saved-players h3, .soft-look #card.chooser figcaption { color: var(--text); }
+.soft-look #card.chooser .player-grid button.player { color: var(--text); background: var(--leaf); border: 0; border-radius: 16px; }
+.soft-look #card.chooser .delete-player { border-radius: 16px; }
+.soft-look #card.chooser .delete-player:hover { color: var(--ink-red); }
+.soft-look .delete-ask { border-radius: 16px; }
+.soft-look #card.chooser .delete-ask button { border-radius: 12px; }
+.soft-look #card.chooser button.player { min-width: 0; overflow-wrap: anywhere; }
+.soft-look #card.chooser button.player > * { align-self: center; max-width: 100%; text-align: center; }
+.soft-look #card.chooser .player .who-name, .soft-look #card.chooser .player .who-text { color: var(--text); }
+.soft-look #card.chooser .saved-players .note { color: var(--soft); }
+.soft-look #card .choice .note { font-weight: 700; color: var(--text); }
+.soft-look .eye-slider span { color: var(--text); }
+.soft-look .eye-slider input { height: 16px; border: 0; box-shadow: inset 0 0 0 1px rgba(20, 40, 80, 0.25); }
+.soft-look #card.chooser .options.faces { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 0; background: none; }
+.soft-look #card.chooser .faces button { padding: 4px 4px 0; overflow: hidden; border-radius: 14px; background: var(--leaf); }
+.soft-look #card.chooser .faces button[aria-pressed=true] { background: var(--leaf); box-shadow: inset 0 0 0 3px var(--sami-yellow); }
+.soft-look .faces img { display: block; width: 100%; max-width: 64px; height: auto; aspect-ratio: 1; }
+.soft-look #card #ready { border-radius: 14px; }
+.soft-look body.menu #card.greeting .bubble { background: var(--leaf); color: var(--text); }
+.soft-look body.menu #card.greeting .bubble .note { color: var(--soft); }
+.soft-look body.menu #card.greeting .bubble::before { border-right-color: var(--leaf); }
+.soft-look body.menu:has(#card.greeting) { --land: 118px; }
+.soft-look body.menu:has(#card.greeting) main { padding-bottom: 40px; }
+.soft-look body.menu:has(#card.greeting) #card { margin-top: 24px; }
+.soft-look body.menu:has(#card:not(.places)) #land .lavvu { right: max(24px, calc(50vw - 330px)); left: auto; }
+.soft-look body.menu:has(#card.greeting) #land .lavvu { height: 62px; right: max(150px, calc(50vw - 200px)); }
+@media (max-width: 400px) { /* the name's button stays above the phone's keyboard */
+  .soft-look body.menu #card.greeting { gap: 10px; padding: 12px; }
+  .soft-look body.menu #card.greeting .bubble { padding: 12px; }
+  .soft-look body.menu #card.greeting .say { font-size: 20px; }
+}
+@media (max-width: 699px) {
+  .soft-look #card.chooser { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .soft-look #card.chooser figure { position: absolute; left: 0; right: 0; top: calc(var(--land) - 184px); padding: 0; background: none; pointer-events: none; }
+  .soft-look #card.chooser figure canvas { width: 108px; height: 180px; filter: drop-shadow(0 3px 2px rgba(0, 0, 0, 0.2)); }
+  .soft-look #card.chooser figcaption { display: none; }
+  .soft-look body.menu:has(#card.chooser) main { gap: 0; }
+  .soft-look body.menu:has(#card.chooser) footer { margin-top: 12px; }
+  .soft-look body.menu:has(#card.chooser) #prompt { height: calc(var(--land) - 50px); align-items: flex-start; }
+  .soft-look body.menu:has(#card.chooser) #land .sun { left: 12%; top: 92px; }
+}
+@media (min-width: 700px) {
+  .soft-look body.menu:has(#card.chooser) { --land: 122px; }
+  .soft-look body.menu:has(#card:not(.places)) #land .lavvu { height: 60px; right: max(150px, calc(50vw - 200px)); }
+  .soft-look body.menu:has(#card:not(.places)) #land .sun { left: 57%; }
+  .soft-look #card.chooser { grid-template-columns: 210px 1fr; margin-top: 18px; }
+  .soft-look #card.chooser figure { position: sticky; top: 12px; align-self: start; padding: 18px 0 12px; border-radius: 22px; background: linear-gradient(var(--middle), var(--page) 78%); box-shadow: var(--card-shadow); }
+  .soft-look #card.chooser figure canvas { width: 132px; height: 220px; }
+}
+@media (min-width: 700px) and (max-height: 500px) { /* a phone lying sideways */
+  .soft-look body.menu { --land: 104px; }
+  .soft-look .menu-bar { min-height: 88px; }
+  .soft-look .menu-bar { flex-wrap: nowrap; }
+  .soft-look .menu-picks { flex: none; }
+  .soft-look .who, .soft-look .who-text { min-width: 0; }
+  .soft-look .who h2 { max-width: 100%; overflow: hidden; font-size: 22px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+  .soft-look #change-player { margin-top: 5px; padding: 5px 12px; }
+  .soft-look .who .stripe { display: none; }
+  .soft-look #card .who canvas { width: 48px; height: 80px; margin: 4px 0 0 66px; }
+  .soft-look #land .lavvu { left: max(158px, calc(50vw - 420px)); height: 58px; bottom: 8px; }
+  .soft-look #land .sun { width: 40px; height: 40px; top: 8px; }
+  .soft-look body.menu:has(#card.places:not(.main-menu)) { --land: 78px; }
+  .soft-look body.menu #card.places:not(.main-menu) > .menu-head { min-height: 60px; }
+  .soft-look body.menu:has(#card.places:not(.main-menu)) #land .lavvu { left: auto; height: 50px; }
+  .soft-look body.menu:has(#card.chooser) { --land: 104px; }
+  .soft-look #card.chooser { margin-top: 10px; }
+  .soft-look #card.chooser figure canvas { width: 108px; height: 180px; }
+}
+@media (min-width: 700px) and (max-width: 839px) and (max-height: 500px) { /* a small one: the name needs the room */
+  .soft-look #card .who canvas, .soft-look body.menu:has(.main-menu) #land :is(.lavvu, .sun) { display: none; }
+}

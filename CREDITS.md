@@ -112,7 +112,7 @@ The dog breeds, wolverine and lynx follow descriptions on Wikipedia ([Norrbotten
 
 ## Handwriting font
 
-The shopping list is written in [Caveat](https://github.com/googlefonts/caveat) by The Caveat Project Authors (`art/fonts/`),
+The shopping list is written in [Caveat](https://github.com/googlefonts/caveat) by The Caveat Project Authors (`art/fonts/`, its Latin letters only; `tools/make_classrooms.py` needs the whole font as `tools/fonts/Caveat.ttf`),
 under the [SIL Open Font License 1.1](art/fonts/OFL.txt). It has all of Northern Sámi's letters.
 
 ## Word book fanfare

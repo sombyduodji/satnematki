@@ -131,6 +131,11 @@ const textBase = () => ({
   changePlayer: "Vaihda pelaajaa",
   choosePlayer: "Valitse pelaaja",
   orMakeNew: "tai tee uusi hahmo alla",
+  deletePlayer: (name) => `Poista ${name}`,
+  deleteAsk: (name) => `Poistetaanko ${name}?`,
+  deleteNote: "Myös löydetyt sanat ja parhaat ajat poistuvat. Poistoa ei voi perua.",
+  deleteYes: "Poista",
+  deleteNo: "Peruuta",
   begin: "Aloita",
   noTimesYet: "Ei vielä aikoja",
   playAgain: "Pelaa taas",
@@ -649,13 +654,15 @@ function numberCard(number) {
   const g = c.fine.getContext("2d");
   g.scale(CARD_DETAIL, CARD_DETAIL);
   const top = SPRITE_SIZE - 15, high = 13;
-  g.fillStyle = "#4a3a2a";
+  const soft = window.SATNE_SOFT; // ?look=soft: a pale thick edge instead of the dark line
+  g.fillStyle = soft ? "#cdb68c" : "#4a3a2a";
   g.beginPath();
-  g.roundRect(0, top, c.width, high, 1.4);
+  g.roundRect(0, top, c.width, high, soft ? 2.4 : 1.4);
   g.fill();
   g.fillStyle = "#fbf6e8";
   g.beginPath();
-  g.roundRect(0.4, top + 0.4, c.width - 0.8, high - 0.8, 1.1);
+  if (soft) g.roundRect(0.35, top + 0.25, c.width - 0.7, high - 1.1, 2.1);
+  else g.roundRect(0.4, top + 0.4, c.width - 0.8, high - 0.8, 1.1);
   g.fill();
   g.fillStyle = "#c8372d";
   g.font = 'bold 12px Ubuntu, "DejaVu Sans", Verdana, sans-serif';
@@ -789,6 +796,38 @@ function makePortrait() {
   return c.toDataURL("image/png");
 }
 
+// Only the portraits still used by a player or a best time are kept, and this one.
+function savePortraits(portraits, key) {
+  const used = new Set(loadPlayers().map((p) => lookKey(p.look)).concat(key ?? []));
+  try {
+    Object.keys(localStorage).filter((k) => k.startsWith("mahtte.times.")).forEach((k) => {
+      try { JSON.parse(localStorage.getItem(k)).forEach((t) => t.face && used.add(t.face)); } catch { /* not a list */ }
+    });
+    for (const k of Object.keys(portraits)) if (!used.has(k)) delete portraits[k];
+    localStorage.setItem("mahtte.portraits", JSON.stringify(portraits));
+  } catch { /* full or refused */ }
+}
+
+// Whether a best time is this player's. Times from before players had ids go by the name.
+const isTimeOf = (time, player) => (time.player ? time.player === player.id : time.name === player.name);
+
+// A saved player, deleted in the chooser with everything that's theirs: their word books, best times and portrait. An old time that has
+// only a name stays when someone else has the same name.
+function deletePlayer(player) {
+  const left = loadPlayers().filter((p) => p.id !== player.id), namesake = left.some((p) => p.name === player.name);
+  savePlayers(left);
+  try {
+    for (const key of Object.keys(localStorage).filter((k) => k.startsWith("mahtte.times."))) {
+      try {
+        localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).filter((t) => !isTimeOf(t, player) || (!t.player && namesake))));
+      } catch { /* not a list */ }
+    }
+    for (const end of ["", ".smn"]) localStorage.removeItem(`mahtte.book.${player.id}${end}`);
+    if (localStorage.getItem("mahtte.player") === player.id) localStorage.removeItem("mahtte.player");
+  } catch { /* private windows keep nothing */ }
+  savePortraits(loadPortraits());
+}
+
 // Remembers the player as they are now, with their portrait. A new one goes first; one picked again moves to the front.
 function rememberPlayer(name) {
   const key = lookKey(look);
@@ -796,13 +835,7 @@ function rememberPlayer(name) {
   if (portrait) {
     const portraits = loadPortraits();
     portraits[key] = portrait;
-    // Only the portraits still used by a player or a best time are kept.
-    const used = new Set(loadPlayers().map((p) => lookKey(p.look)).concat(key));
-    Object.keys(localStorage).filter((k) => k.startsWith("mahtte.times.")).forEach((k) => {
-      try { JSON.parse(localStorage.getItem(k)).forEach((t) => t.face && used.add(t.face)); } catch { /* not a list */ }
-    });
-    for (const k of Object.keys(portraits)) if (!used.has(k)) delete portraits[k];
-    try { localStorage.setItem("mahtte.portraits", JSON.stringify(portraits)); } catch { /* full or refused */ }
+    savePortraits(portraits, key);
   }
   let players = loadPlayers();
   let id = null;
@@ -834,7 +867,7 @@ function pickPlayer(player) {
 function playerBests(player) {
   const lines = [];
   for (const option of THEMES) {
-    const mine = loadTimes(option.id).filter((t) => (t.player ? t.player === player.id : t.name === player.name));
+    const mine = loadTimes(option.id).filter((t) => isTimeOf(t, player));
     if (mine.length) lines.push([`${option.activity ?? option.title}${option.level ? ` (${option.level})` : ""}`, formatTime(mine[0].ms)]);
   }
   return lines;
@@ -1843,7 +1876,8 @@ function showPlaces() {
 // Pictures carry it for a child who doesn't read yet: each place's is taken in the game itself (art/menu).
 const PLACE_PICTURES = { home: "koti", forest: "metsa", city: "parkkipaikka", library: "kirjasto", store: "kauppa", gearstore: "rautakauppa", classroom: "luokka", lesson: "koulu", school: "koulu" };
 // The store's signs are in the player's language, so its picture is too.
-const placePicture = (place) => `art/menu/${PLACE_PICTURES[place]}${place === "store" && LANG === "nb" ? "-nb" : ""}.webp`;
+const SOFT_PLACES = new Set(["forest", "store", "classroom", "lesson", "school"]); // ?look=soft: from tools/make_menu_soft.py
+const placePicture = (place) => `art/${window.SATNE_SOFT && SOFT_PLACES.has(place) ? "menu-soft" : "menu"}/${PLACE_PICTURES[place]}${place === "store" && LANG === "nb" ? "-nb" : ""}.webp`;
 // Places shown in the menu but not open yet: greyed out, and they can't be started, as their graphics are still being made.
 const CLOSED_PLACES = new Set(["camp"]);
 // On a phone or tablet only the places tested with the touch controls show: the forest, the grocery store and the school.
@@ -1856,6 +1890,7 @@ const menuPlacesOf = (kind) => MENU_PLACES[kind].filter(placeOnDevice); // a lan
 
 // The menu's small signs, drawn in the text's own colour.
 const MENU_ICONS = {
+  bin: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 10.5v5.5M14 10.5v5.5"/>',
   back: '<path d="M14.5 5 8 12l6.5 7"/>',
   book: '<path d="M12 6.5C10 5 7 4.500 3.500 4.500v13c3.500 0 6.500.5 8.500 2 2-1.500 5-2 8.500-2v-13C17 4.500 14 5 12 6.500zM12 6.500v13"/>',
   settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.700"/><circle cx="8" cy="17" r="2.700"/>',
@@ -1929,6 +1964,12 @@ function menuCanvas(word, canvasEl = document.createElement("canvas")) {
   return canvasEl;
 }
 
+// ?look=soft: the picture in its new look and at its full size, once it has loaded.
+const finely = (canvasEl, word) => {
+  if (window.SATNE_SOFT) showSmoothly(canvasEl, word);
+  return canvasEl;
+};
+
 // A picture to press: the place, and on it or under it what it's called and how it has gone.
 function menuButton({ look: picture, title, small, example, onClick, className = "", place }) {
   const button = document.createElement("button");
@@ -1936,7 +1977,7 @@ function menuButton({ look: picture, title, small, example, onClick, className =
   if (place) button.append(Object.assign(document.createElement("img"), { className: "place", src: placePicture(place), alt: "" }));
   const text = document.createElement("span");
   text.className = "tile-text";
-  if (picture) button.append(menuCanvas(picture));
+  if (picture) button.append(finely(menuCanvas(picture), picture));
   text.append(Object.assign(document.createElement("span"), { className: "title", textContent: title }));
   if (example) {
     const exampleEl = document.createElement("span");
@@ -2075,6 +2116,7 @@ function menuPlaces() {
   languageButtons(flags);
   picks.append(bookButton(), sami, settings("open-settings", "settings", `<span>${escapeText(TEXT.settings)}</span>`), flags);
   bar.append(who, picks);
+  window.softMenu?.start(hello, name, picks);
 
   const open = (levels) => {
     // A place of one level still opens its own page, with its best times and a button to begin; the camp has no clock and begins at once.
@@ -2304,6 +2346,58 @@ function colourSlider({ key, label, options }, order, ramps, changed) {
   return holder;
 }
 
+// The bin on a saved player. It asks first, in the player's own place: what's deleted can't be brought back.
+function deleteButton(player, slot, section) {
+  const who = player.name || NAMES[player.look.gender];
+  const make = (className, text, onClick) => {
+    const button = Object.assign(document.createElement("button"), { className, textContent: text });
+    button.type = "button";
+    button.addEventListener("click", () => {
+      // Everything moves, so a second tap in the same place would press something else, such as another player.
+      const second = (event) => { event.stopPropagation(); event.preventDefault(); };
+      cardEl.addEventListener("click", second, true);
+      setTimeout(() => cardEl.removeEventListener("click", second, true), 450);
+      onClick();
+    });
+    return button;
+  };
+  const bin = make("delete-player", "", () => {
+    const usual = [...slot.children];
+    const back = () => {
+      slot.classList.remove("asking");
+      slot.replaceChildren(...usual);
+      bin.focus();
+    };
+    const ask = Object.assign(document.createElement("div"), { className: "delete-ask" });
+    ask.setAttribute("role", "group");
+    const title = Object.assign(document.createElement("b"), { textContent: TEXT.deleteAsk(who) });
+    ask.setAttribute("aria-label", title.textContent);
+    const no = make("delete-no", TEXT.deleteNo, back);
+    ask.append(title, Object.assign(document.createElement("span"), { className: "note", textContent: TEXT.deleteNote }), no, make("delete-yes", TEXT.deleteYes, () => {
+      deletePlayer(player);
+      const next = slot.nextElementSibling ?? slot.previousElementSibling;
+      slot.remove();
+      if (next) next.querySelector("button").focus();
+      else {
+        section.remove();
+        cardEl.querySelector(".choices button").focus();
+      }
+    }));
+    ask.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      back();
+    });
+    slot.classList.add("asking");
+    slot.replaceChildren(ask);
+    no.focus();
+  });
+  bin.innerHTML = menuIcon("bin");
+  bin.setAttribute("aria-label", TEXT.deletePlayer(who));
+  bin.title = TEXT.deletePlayer(who);
+  return bin;
+}
+
 function showChooser() {
   document.body.classList.add("menu");
   promptEl.innerHTML = `<span>${TEXT.makeCharacter}</span>`;
@@ -2341,7 +2435,10 @@ function showChooser() {
         button.append(list);
       } else button.append(Object.assign(document.createElement("span"), { className: "note", textContent: TEXT.noTimesYet }));
       button.addEventListener("click", () => pickPlayer(player));
-      grid.append(button);
+      const slot = document.createElement("div");
+      slot.className = "player-slot";
+      slot.append(button, deleteButton(player, slot, saved));
+      grid.append(slot);
     }
     const or = document.createElement("p");
     or.className = "note";
@@ -2396,6 +2493,7 @@ function showChooser() {
         refresh();
       });
       options.append(button);
+      if (key === "length") window.softMenu?.face(button, look.gender, value, label);
     }
     rows.append(row);
   }
@@ -2444,6 +2542,28 @@ function fadeFoundCard() {
   }, FOUND_CARD_MS);
 }
 
+// ?look=soft: a card's picture at twice the size, in place of the small one as soon as it's there.
+function showSmoothly(picture, word) {
+  const name = ANIMALS.has(word.sprite) && bakedName(word.sprite, word.colour);
+  if (window.SATNE_SOFT && name && hasCard(name)) { // a forest animal
+    picture.style.imageRendering = "auto";
+    const image = animalCard(name, BAKED_DETAIL * SOFT_CARDS);
+    if (!image) return animalCards.addEventListener("load", () => showSmoothly(picture, word), { once: true });
+    picture.width = image.width;
+    picture.height = image.height;
+    picture.getContext("2d").drawImage(image, 0, 0);
+    return;
+  }
+  if (!softStore || !window.MAHTTE_SOFT_GOODS[word.sprite]) return;
+  picture.style.imageRendering = "auto";
+  const big = new Image();
+  big.onload = () => {
+    picture.width = big.width;
+    picture.height = big.height;
+    picture.getContext("2d").drawImage(big, 0, 0);
+  };
+  big.src = `art/store-soft/big/${word.sprite}.webp`;
+}
 function showCard(word, right, count = 1) {
   preview = null;
   cardEl.className = right ? "right" : "";
@@ -2469,6 +2589,7 @@ function showCard(word, right, count = 1) {
   picture.width = picture.height = 1;
   cardEl.prepend(picture);
   paint(20);
+  showSmoothly(picture, word);
   cardEl.classList.add("answered");
   // What the character says goes in a speech bubble over the head; the card keeps the picture and the word.
   const line = pickLine(right ? TEXT.right : TEXT.wrong);
@@ -2549,6 +2670,7 @@ function storeSpeechCard(word, sme, note) {
   picture.width = picture.height = 1;
   cardEl.prepend(picture);
   paint(20);
+  showSmoothly(picture, word);
 }
 
 function touch(object, now) {

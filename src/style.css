@@ -1,4 +1,4 @@
-@font-face { font-family: "Satnematki Hand"; src: url("../art/fonts/Caveat.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Satnematki Hand"; src: url("../art/fonts/Caveat.woff2") format("woff2"); font-display: swap; }
 * { box-sizing: border-box; }
 html { background: #20303a; }
 :root {
@@ -259,6 +259,17 @@ body.menu #view, body.menu #pad, body.menu #in-game { display: none; }
 #card.chooser .player-grid button.player { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px; color: #f4f1e8; background: var(--leaf);
   border: 1px solid var(--edge); border-radius: 8px; cursor: pointer; font: inherit; }
 #card.chooser .player-grid button.player:hover { background: var(--leaf-hover); }
+.player-slot { position: relative; display: grid; min-width: 0; }
+.player-slot.asking { grid-column: 1 / -1; }
+#card.chooser .player-slot button.player { min-width: 0; overflow-wrap: anywhere; }
+#card.chooser .delete-player { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; color: var(--soft); background: none; border: 0; border-radius: 8px; cursor: pointer; }
+#card.chooser .delete-player:hover { color: #ff9fae; }
+.delete-player .menu-icon { width: 22px; height: 22px; }
+.delete-ask { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 14px; border-radius: 8px; background: var(--leaf); }
+.delete-ask b, #card .delete-ask .note { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.delete-ask b { font-size: 18px; color: var(--text, #fff); }
+#card.chooser .delete-ask button { min-height: 44px; padding: 8px; color: var(--text, #fff); background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; }
+#card.chooser .delete-ask .delete-yes { color: #fff; background: #b01622; border-color: #b01622; }
 .player .portrait { width: 64px; height: 64px; border-width: 3px; }
 .player .who-name { font-size: 18px; font-weight: 700; color: var(--sami-yellow); }
 .player .bests { width: 100%; margin: 2px 0 0; padding: 0; list-style: none; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -952,3 +963,13 @@ body.touch-ui #results .panel > .buttons { flex: none; margin-top: 10px; }
 @media (max-height: 420px) {
   #card #ready { position: sticky; bottom: 8px; z-index: 2; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
 }
+/* ?look=soft (src/gl/switch.js): bubbles with a shadow instead of a dark outline, and pictures that aren't pixelated. */
+.soft-look #hint.speech, .soft-look #card.answered .bubble { border-color: #fffdf6; background: #fffdf6; box-shadow: 0 6px 18px rgba(30, 24, 40, 0.3), 0 1px 3px rgba(30, 24, 40, 0.25); }
+.soft-look #hint.speech::before { border-top-color: #fffdf6; }
+.soft-look #hint.speech::after { border-top-color: #fffdf6; }
+.soft-look #card.answered .bubble::before { border-right-color: #fffdf6; }
+.soft-look #card.answered .bubble::after { border-right-color: #fffdf6; }
+@media (max-width: 699px) {
+  .soft-look #card.answered .bubble::before, .soft-look #card.answered .bubble::after { border-right-color: transparent; border-bottom-color: #fffdf6; }
+}
+.soft-look #card canvas, .soft-look .portrait { image-rendering: auto; }

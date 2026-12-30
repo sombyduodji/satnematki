@@ -2627,7 +2627,7 @@ def make_cards():
     text = (OUT / "animals.js").read_text(encoding="utf-8")
     info = json.loads(text[text.index("{"):text.rindex("}") + 1])
     pieces = {}
-    for name in sorted(mesh.stem for mesh in OUT.glob("*.mesh")):
+    for name in sorted(mesh.stem for mesh in OUT.glob("*.model") if not mesh.stem.startswith("person_")):
         one = info[name]
         column = one["frames"].index(42) if 42 in one["frames"] else 0  # the butterfly's wings half raised
         x, y, w, h = one["cells"][column * 6:column * 6 + 4] if "cells" in one else (column * one["w"], 0, one["w"], one["h"])

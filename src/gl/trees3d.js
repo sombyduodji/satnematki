@@ -1,7 +1,7 @@
 "use strict";
 // The forest's trees as real 3D models, drawn by the GPU.
 //
-// The models are art/forest/tree-<kind>-<n>.mesh, made by tools/make_tree_meshes.py from the same shapes as the pictures, and the bark, the
+// The models are art/forest/tree-<kind>-<n>.model, made by tools/make_tree_meshes.py from the same shapes as the pictures, and the bark, the
 // needles and the leaves are painted on them here in the pictures' own colours and light. Each tree stands turned one of four ways, so that
 // one isn't a copy of the next, and its branches stir in the wind. Hundreds of trees would be too much to draw in every frame, so those
 // turned alike share a picture, and a few of the pictures are drawn anew in each frame: every one several times a second, which is enough
@@ -71,6 +71,51 @@
     }
     oColour = vec4(colour, 1.0);
   }`;
+  // ?look=soft: the same colours, but going evenly from one to the next, the needles and leaves finer, and no line round them.
+  const SOFT_FS = `#version 300 es
+  precision highp float; precision highp int; precision mediump sampler3D;
+  in vec3 vAt; in vec3 vNormal; flat in uint vPart;
+  uniform vec2 uTurn; uniform sampler3D uNoise; uniform vec3 uBark[3], uHigh[3], uLeaves[5], uPaint; uniform vec4 uRough; uniform float uHeight; uniform int uKind;
+  out vec4 oColour;
+  float noise(vec3 p) { return (texture(uNoise, p / 32.0).r - 0.5) * 0.75 + 0.5; }
+  float rough(vec3 p) { return noise(p * uRough.y) * uRough.x + noise(p * uRough.w + 11.0) * uRough.z; }
+  vec3 turned(vec3 n) { return vec3(n.x * uTurn.y + n.y * uTurn.x, n.y * uTurn.y - n.x * uTurn.x, n.z); }
+  float litBy(vec3 n) { return clamp(dot(turned(normalize(n)), normalize(vec3(${LIGHT.map((v) => v.toFixed(2))}))) * 0.5 + 0.5, 0.0, 0.999); }
+  vec3 of3(vec3 c[3], float v) { v = clamp(v - 0.5, 0.0, 1.999); int i = int(v); return mix(c[i], c[i + 1], smoothstep(0.0, 1.0, v - float(i))); }
+  vec3 of5(vec3 c[5], float v) { v = clamp(v - 0.5, 0.0, 3.999); int i = int(v); return mix(c[i], c[i + 1], smoothstep(0.0, 1.0, v - float(i))); }
+  void main() {
+    vec3 p = vAt, colour;
+    if (vPart == 0u) {
+      float lit = litBy(vNormal), bark = noise(p * vec3(2.0, 2.0, 0.5));
+      float high = clamp(p.z / (uHeight * 0.5) - 0.3, 0.0, 1.0);
+      if (uKind == 0) colour = of3(uBark, lit * 1.8 + bark * 1.1);
+      else if (uKind == 1) colour = mix(of3(uBark, lit * 1.9 + bark), of3(uHigh, lit * 2.2 + bark * 0.8), smoothstep(0.0, 1.0, high));
+      else {
+        colour = of3(uBark, lit * 2.9);
+        float mark = noise(p * vec3(0.8, 0.8, 1.9)) + clamp(1.0 - p.z / (uHeight * 0.34), 0.0, 1.0) * 0.14, wide = max(0.05, fwidth(mark) * 0.9);
+        float marks = smoothstep(0.6 - wide, 0.6 + wide, mark);
+        if (uKind == 2) colour = mix(colour, uHigh[0], marks * 0.8);
+      }
+      colour *= 0.72 + 0.4 * lit;
+    } else {
+      const float E = 0.14;
+      float here = rough(p);
+      vec3 slope = vec3(rough(p + vec3(E, 0, 0)), rough(p + vec3(0, E, 0)), rough(p + vec3(0, 0, E))) - here;
+      float lit = litBy(normalize(vNormal) - slope / E * 0.85), whole = litBy(vNormal);
+      colour = of5(uLeaves, mix(lit, whole, 0.3) * uPaint.x + 0.25 + (noise(p * uPaint.z + 5.0) - 0.5) * uPaint.y * 0.7);
+      colour *= mix(vec3(0.7, 0.78, 0.86), vec3(1.06, 1.04, 0.98), smoothstep(0.25, 0.95, whole));
+      if (uKind == 4) colour = mix(colour, vec3(0.9, 0.27, 0.16) * (0.65 + 0.5 * lit), smoothstep(0.66, 0.72, noise(p * 1.25 + 21.0)));
+    }
+    oColour = vec4(min(colour, 1.0), 1.0);
+  }`;
+  const SOFT_EDGE_FS = `#version 300 es
+  precision highp float; precision highp int;
+  uniform highp sampler2D uColour; uniform ivec2 uBy, uFirst, uLast;
+  out vec4 oColour;
+  void main() {
+    ivec2 c = ivec2(gl_FragCoord.xy) - uBy;
+    oColour = c == clamp(c, uFirst, uLast) ? texelFetch(uColour, c, 0) : vec4(0.0); // its edges are see-through already: see Samples in src/gl/animals3d.js
+  }`;
   const LINE_VS = `#version 300 es
   void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); }`;
   const LINE_FS = `#version 300 es
@@ -104,7 +149,7 @@
       if (this.state === "off") this.compile();
       try {
         await Promise.all(names.filter((name) => !this.meshes.has(name)).map(async (name) => {
-          const answer = await fetch(`art/forest/tree-${name}.mesh`);
+          const answer = await fetch(`art/forest/tree-${name}.model`);
           if (!answer.ok) throw new Error(`${answer.status}`);
           this.meshes.set(name, this.take(await new Response(answer.body.pipeThrough(new DecompressionStream("deflate"))).arrayBuffer()));
         }));
@@ -121,7 +166,7 @@
     compile() {
       const gl = this.gl;
       this.state = "compiling";
-      this.programs = [[TREE_VS, TREE_FS], [LINE_VS, LINE_FS]].map((sources) => {
+      this.programs = [[TREE_VS, window.SATNE_SOFT ? SOFT_FS : TREE_FS], [LINE_VS, window.SATNE_SOFT ? SOFT_EDGE_FS : LINE_FS]].map((sources) => {
         const program = gl.createProgram();
         sources.forEach((text, i) => {
           const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
@@ -164,19 +209,18 @@
     }
 
     take(file) {
-      const gl = this.gl, long = new DataView(file).getUint32(0, true);
-      const mesh = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, long)));
+      const gl = this.gl, { mesh, points, triangles } = window.SatneModels.opened(file, 12, 6);
       mesh.array = gl.createVertexArray();
       gl.bindVertexArray(mesh.array);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(file, 4 + long, mesh.points * 12), gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
       gl.vertexAttribPointer(0, 3, gl.SHORT, false, 12, 0);
       gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_BYTE, 12, 6);
       gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, 12, 7);
       gl.vertexAttribPointer(3, 4, gl.BYTE, true, 12, 8);
       for (let i = 0; i < 4; i++) gl.enableVertexAttribArray(i);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(file, 4 + long + mesh.points * 12, mesh.corners * 2), gl.STATIC_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
       gl.bindVertexArray(null);
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       // Its room on the screen, whichever way it's turned: left and up of its foot, across and down, in the world's pixels.
@@ -205,13 +249,17 @@
       gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
       gl.bindTexture(gl.TEXTURE_2D, null);
-      this.depth = gl.createRenderbuffer();
-      gl.bindRenderbuffer(gl.RENDERBUFFER, this.depth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawing);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colour, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depth);
+      const { Samples, SAMPLES } = window.SatneModels;
+      if (SAMPLES) (this.samples ??= new Samples(gl)).room(this.drawing, this.colour, w, h);
+      else {
+        this.depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, this.depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawing);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colour, 0);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depth);
+      }
       const whole = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
       this.places = layers * LAYER_ACROSS;
       this.stats.layers = layers;
@@ -300,6 +348,7 @@
       gl.bindTexture(gl.TEXTURE_3D, null);
       gl.disable(gl.DEPTH_TEST);
       gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+      this.samples?.gather(ones.length * cellW, cellH);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.keeping);
       gl.useProgram(this.programs[1]);
       gl.bindTexture(gl.TEXTURE_2D, this.colour);
@@ -325,7 +374,8 @@
       const gl = this.gl;
       gl.deleteTexture(this.page.texture);
       gl.deleteTexture(this.colour);
-      gl.deleteRenderbuffer(this.depth);
+      if (this.depth) gl.deleteRenderbuffer(this.depth);
+      this.samples?.away();
       this.page = this.colour = this.depth = null;
       this.variants.clear();
     }

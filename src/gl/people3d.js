@@ -2,15 +2,15 @@
 // The store's people as real 3D models, drawn anew by the GPU in every frame, as the forest's animals are (src/gl/animals3d.js, which this
 // builds on): the customers, the workers, the cashiers and the butcher; and in the classroom the teacher and the classmates.
 //
-// The models are art/animals/person_<name>.mesh, made by tools/make_people_meshes.py from the same shapes as the sheets, with the same three
+// The models are art/animals/person_<name>.model, made by tools/make_people_meshes.py from the same shapes as the sheets, with the same three
 // tones of light, the same angle and the same dark lines. The legs take the same real steps as in the sheets (stepping() in
 // tools/make_mahtte.py), but at any moment and facing any way. What's in the hand is drawn into the same picture, from one file for them all
-// (person_things.mesh), and so turns with whoever has it.
+// (person_things.model), and so turns with whoever has it.
 //
 // The sheets are still what's used while the models load, where they can't be drawn, and with ?3d=0 on the address.
 (function () {
   if (!window.SatneModels) return;
-  const { Animals3d, mul, move } = window.SatneModels;
+  const { Animals3d, mul, move, opened } = window.SatneModels;
   const PEOPLE = new Set(["grandpa", "grandma", "bald", "bearded", "tall", "midwoman", "midman", "youngman", "youngwoman", "teen", "girl", "boy", "stocker", "porter_woman", "cashier_man", "porter_young",
     "store_cashier", "store_cashier_man", "cashier", "butcher",
     "teacher", "teacher_blue", "teacher_red", "classmate_gakti", "classmate_gakti_two", "classmate_wool", "classmate_anorak", "classmate_parka", "classmate_fleece"]);
@@ -53,6 +53,17 @@
     float tone = lit > 0.62 ? 2.0 : lit > 0.06 ? 1.0 : 0.0;
     oColour = vec4(tone > 1.5 ? vLight : tone > 0.5 ? vMiddle : vDark, (floor(clamp((vNear + 13.0) / 33.0, 0.0, 1.0) * 79.0) * 3.0 + tone + 10.0) / 255.0);
   }`;
+  // ?look=soft: light that goes smoothly from one side to the other, and see-through edges instead of the dark lines.
+  const SOFT_FS = `#version 300 es
+  precision highp float;
+  in vec3 vNormal; in vec3 vDark; in vec3 vMiddle; in vec3 vLight; in float vNear;
+  out vec4 oColour;
+  void main() {
+    vec3 n = normalize(vNormal);
+    float lit = dot(n, normalize(vec3(-0.5, 0.62, 0.6)));
+    vec3 c = mix(mix(vDark, vMiddle, smoothstep(-0.55, 0.3, lit)), vLight, smoothstep(0.25, 1.0, lit) * 0.85);
+    oColour = vec4(c * (0.93 + 0.07 * n.z), (floor(clamp((vNear + 13.0) / 33.0, 0.0, 1.0) * 79.0) * 3.0 + 10.0) / 255.0);
+  }`;
   const LINES_VS = `#version 300 es
   void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
   const LINES_FS = `#version 300 es
@@ -74,6 +85,29 @@
     for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
       if (abs(x) + abs(y) <= 2 && told(c + ivec2(x, y)) >= 0) oColour = vec4(27.0, 20.0, 32.0, 255.0) / 255.0;
     }
+  }`;
+
+  // Darker just behind what stands in front of it, as a soft shadow, and at the edge as much there as there is of the figure round it.
+  const SOFT_EDGE_FS = `#version 300 es
+  precision highp float; precision highp int;
+  uniform highp sampler2D uColour; uniform ivec2 uFirst, uLast;
+  out vec4 oColour;
+  float near(vec4 v) { return floor((v.a * 255.0 - 9.5) / 3.0); }
+  vec4 at(ivec2 c) { return c == clamp(c, uFirst, uLast) ? texelFetch(uColour, c, 0) : vec4(0.0); }
+  void main() {
+    ivec2 c = ivec2(gl_FragCoord.xy);
+    vec4 mine = at(c), sum = vec4(0.0);
+    float shade = 0.0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+      vec4 v = at(c + ivec2(x, y));
+      if (v.a == 0.0) continue;
+      float w = abs(x) + abs(y) == 0 ? 4.0 : abs(x) + abs(y) == 1 ? 2.0 : abs(x) == 1 && abs(y) == 1 ? 1.0 : 0.0;
+      sum += vec4(v.rgb, 1.0) * w;
+      if (mine.a > 0.0) shade += clamp((near(v) - near(mine) - 2.0) / 5.0, 0.0, 1.0);
+    }
+    float much = sum.a / 16.0;
+    if (mine.a == 0.0) { oColour = sum.a > 0.0 ? vec4(sum.rgb / sum.a, 1.0) * smoothstep(0.1, 0.9, much) : vec4(0.0); return; }
+    oColour = vec4(mix(sum.rgb / sum.a, mine.rgb, 0.9) * (1.0 - 0.32 * min(shade / 9.0, 1.0)), 1.0) * smoothstep(0.1, 0.75, much);
   }`;
 
   // ------------------------------------------------------------------ where the bones go
@@ -191,19 +225,6 @@
     return all;
   }
 
-  // The file's columns as the GPU takes them, 20 bytes a point: see tools/make_people_meshes.py.
-  function unpacked(from, { points: n, corners, colours }) {
-    const points = new Uint8Array(n * 20), at = new Int16Array(points.buffer), triangles = new Uint16Array(corners);
-    const added = (start, long, put) => { for (let i = 0, v = 0; i < long; i++) put(i, v = (v + from[start + i] + from[start + long + i] * 256) & 65535); };
-    for (let axis = 0; axis < 3; axis++) added(axis * n * 2, n, (i, v) => { at[i * 10 + axis] = v; });
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < 5; j++) points[i * 20 + 6 + j] = from[(6 + j) * n + i]; // the bone, when it shows and the normal
-      points.set(colours[from[11 * n + i]], i * 20 + 11);
-    }
-    added(12 * n, corners, (i, v) => { triangles[i] = v; });
-    return { points, triangles };
-  }
-
   class People3d extends Animals3d {
     perTile(name) { return this.meshes.get(name)?.perTile; }
     has(name) { return (PEOPLE.has(name) || name === THINGS) && this.state !== "failed"; }
@@ -213,8 +234,9 @@
     // Whether someone is a 3D model here, on its way or not: then the pictures aren't needed.
     comes(name) { return this.has(name) && !this.missed(name) && !(carries(name) && this.missed(THINGS)); }
     get sun() { return null; } // indoors, the light lays a shadow from their picture, as it does from a sheet's
-    get sources() { return [[MODEL_VS, MODEL_FS], [LINES_VS, LINES_FS]]; }
-    fileOf(name) { return `art/animals/person_${name}.mesh`; }
+    get direct() { return false; } // their edges are made smooth by SOFT_EDGE_FS, which needs how near each pixel is
+    get sources() { return window.SATNE_SOFT ? [[MODEL_VS, SOFT_FS], [LINES_VS, SOFT_EDGE_FS]] : [[MODEL_VS, MODEL_FS], [LINES_VS, LINES_FS]]; }
+    fileOf(name) { return `art/animals/person_${name}.model`; }
 
     // A person can be drawn when what they all carry has come too. Asked for again while it's on its way, it's the same one, and one that didn't
     // come isn't asked for again at once.
@@ -233,12 +255,12 @@
     }
 
     take(file) {
-      const gl = this.gl, long = new DataView(file).getUint32(0, true), from = 4 + long;
-      const mesh = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, long)));
+      const gl = this.gl, { mesh, points, triangles, more: which } = opened(file, 20, 5);
+      const colours = mesh.colours.map((tones) => Uint8Array.from(tones)); // each a dark, a middle and a light tone
+      for (let i = 0; i < mesh.points; i++) points.set(colours[which[i]], i * 20 + 11);
       mesh.array = gl.createVertexArray();
       gl.bindVertexArray(mesh.array);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-      const { points, triangles } = unpacked(new Uint8Array(file, from), mesh);
       gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
       gl.vertexAttribPointer(0, 3, gl.SHORT, false, 20, 0);
       gl.vertexAttribIPointer(1, 2, gl.UNSIGNED_BYTE, 20, 6);

@@ -23,6 +23,7 @@ DETAIL = 4
 TILE = 16
 HW, HH, TOP_PAD, EDGE, MARGIN = 16, 8, 60, 10, 80  # as in src/world.js
 CHUNK = 512  # picture pixels on a side, as the forest's
+EDGE_DARK = 0.55  # the lines where one thing stands well in front of another
 CELL_H = 64  # how high a tile's picture is, in the world's pixels
 WALL_H = 44
 
@@ -725,10 +726,15 @@ def through_a_window(p):
 LAMPS = [(x * TILE, y * TILE) for x in (13.5, 32.5) for y in (6.5, 11.5, 16.5, 21.5, 27)]
 
 
+def shades(facing):
+    """How light a surface is by how it faces the room's light."""
+    return np.select([facing > 0.75, facing > 0.3, facing > -0.1], [1.05, 0.95, 0.82], 0.7)
+
+
 def lit(p, normal, rgb):
     """The colour of these surfaces in the room's light, the lamps, what shades them, and the sun where it gets in."""
     facing = normal @ ROOM_LIGHT
-    shade = np.select([facing > 0.75, facing > 0.3, facing > -0.1], [1.05, 0.95, 0.82], 0.7)
+    shade = shades(facing)
     lamps = np.minimum(sum(np.exp(-(((p[:, 0] - x) ** 2 + (p[:, 1] - y) ** 2) / 2400)) for x, y in LAMPS), 1)
     from_windows = np.maximum(0.2 * np.exp(-np.maximum(p[:, 0] - ROOM_X0, 0) / 70) * (p[:, 1] > 10 * TILE), 0.14 * np.exp(-np.maximum(p[:, 1] - ROOM_Y0, 0) / 70) * (p[:, 0] > 24 * TILE))
     light = shade * (0.72 + from_windows + 0.17 * lamps)
@@ -895,7 +901,7 @@ def render_tile(spec):
         edge |= (np.roll(depth, (dy, dx), (0, 1)) - depth > 2.2) & (depth > -1e5) & (np.roll(depth, (dy, dx), (0, 1)) > -1e5)
     ys, xs = at // w, at % w
     darker = edge[ys, xs]
-    rgb[darker] = rgb[darker] * 0.55
+    rgb[darker] = rgb[darker] * EDGE_DARK
     out[ys, xs, :3] = np.clip(rgb, 0, 255)
     out[ys, xs, 3] = 255
     # Where a tile has only been cut off from the next one there's nothing to see: that one's picture has what's really there.
@@ -1032,6 +1038,12 @@ def food_copy(sprite, letter):
     return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA"), scale, made
 
 
+def foot_shadow(cell, x, y, reach):
+    shade = Image.new("RGBA", cell.size, (0, 0, 0, 0))
+    ImageDraw.Draw(shade).ellipse((x - reach, y - reach * 0.32, x + reach, y + reach * 0.32), fill=(10, 16, 26, 105))
+    cell.alpha_composite(shade)
+
+
 def put_food(cell, sprite, letter):
     """Rows of a food with its shadows, into a tile's picture."""
     copy, scale, made = food_copy(sprite, letter)
@@ -1041,9 +1053,7 @@ def put_food(cell, sprite, letter):
     for x, y, z in SHOW[letter]["copies"]:
         foot_x, foot_y = (x - y + 16) * DETAIL, ((x + y) / 2 - z + 48) * DETAIL
         reach = wide * 0.6 * DETAIL
-        shade = Image.new("RGBA", cell.size, (0, 0, 0, 0))
-        ImageDraw.Draw(shade).ellipse((foot_x - reach, foot_y - reach * 0.32, foot_x + reach, foot_y + reach * 0.32), fill=(10, 16, 26, 105))
-        cell.alpha_composite(shade)
+        foot_shadow(cell, foot_x, foot_y, reach)
         left = round(foot_x + (made["x"] / DETAIL - ANCHOR[0]) * scale * DETAIL)
         top = round(foot_y + (made["y"] / DETAIL - ANCHOR[1]) * scale * DETAIL)
         if left >= 0 and top >= 0:

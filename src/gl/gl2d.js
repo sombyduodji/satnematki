@@ -15,6 +15,11 @@
   const PAD = 2; // empty texels round each picture
   const WHOLE_MOST = 1024; // a picture larger than this either way is packed piece by piece, as it's drawn
   const FLOATS = 18; // per vertex: pos 2, uv 2, clamp rect 4, colour 4, foot 2, layer 1, mode 1, extra 2
+  // A quad's numbers on their way to quad(), which copies them at once: the same lists every time. New ones for each quad made tens of
+  // megabytes of garbage a second in the forest, and a phone stops for a moment to clear it.
+  const CORNERS = [0, 0, 0, 0, 0, 0, 0, 0], TEXELS = [0, 0, 0, 0, 0, 0, 0, 0], RECT = [0, 0, 0, 0], COLOUR = [0, 0, 0, 0], FOOT = [0, 0], NO_FOOT = [0, 0];
+  const four = (to, a, b, c, d) => { to[0] = a; to[1] = b; to[2] = c; to[3] = d; return to; };
+  const eight = (to, a, b, c, d, e, f, g, h) => { to[0] = a; to[1] = b; to[2] = c; to[3] = d; to[4] = e; to[5] = f; to[6] = g; to[7] = h; return to; };
   const MOST_QUADS = 16384;
   const MODE = { LIT: 0, BAKED: 1, SOLID: 2, SUN_SHADOW: 3, LAMP_SHADOW: 4, NIGHT: 5, RIM: 6, GRADIENT: 7 };
 
@@ -378,7 +383,7 @@
       return;
     }
     // Pictures are hard-edged, to keep the pixel art crisp; shadows are smooth, as a shadow's edge is soft.
-    vec2 px = vMode == 3 || vMode == 4 ? clamp(vUv, vRect.xy + 0.5, vRect.zw - 0.5) : sharp(vUv);
+    vec2 px = ${window.SATNE_SOFT ? "true" : "vMode == 3 || vMode == 4"} ? clamp(vUv, vRect.xy + 0.5, vRect.zw - 0.5) : sharp(vUv);
     vec4 c = tex(px);
     if (vMode == 7) {
       // A gradient: its colours are a row on the atlas (vRect), and how far along it this is comes from vFoot. For a radial one
@@ -414,7 +419,7 @@
       float cover = 0.0, weight = 0.0;
       for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
         float k = 3.0 - 0.5 * (abs(float(i)) + abs(float(j)));
-        cover += tex(clamp(px + vec2(float(i), float(j)) * 0.75, vRect.xy + 0.5, vRect.zw - 0.5)).a * k;
+        cover += tex(clamp(px + vec2(float(i), float(j)) * ${window.SATNE_SOFT ? "2.2" : "0.75"}, vRect.xy + 0.5, vRect.zw - 0.5)).a * k;
         weight += k;
       }
       float a = cover / weight * vColour.a;
@@ -445,9 +450,11 @@
       // A warm edge on the side the light comes from: towards the sun if in it, else up towards the lamps.
       vec2 toLight = sun > 0.0 ? uToLight : vec2(0.0, -1.0);
       vec2 step1 = (toLight.x * dFdx(vUv) + toLight.y * dFdy(vUv)) * uDetail * 1.2;
-      float beyond = tex(clamp(px + step1, vRect.xy + 0.5, vRect.zw - 0.5)).a;
+      ${window.SATNE_SOFT ? `float beyond = 0.0; // fading inwards over a few pixels, rather than a line of one width
+      for (int i = 1; i <= 4; i++) beyond += tex(clamp(px + step1 * float(i) * 0.55, vRect.xy + 0.5, vRect.zw - 0.5)).a * 0.25;`
+    : "float beyond = tex(clamp(px + step1, vRect.xy + 0.5, vRect.zw - 0.5)).a;"}
       float rim = c.a * (1.0 - beyond);
-      vec3 rimColour = sun > 0.0 ? warm * 0.42 * sun : vec3(1.0, 0.97, 0.9) * 0.1 * (0.3 + l.g);
+      vec3 rimColour = sun > 0.0 ? warm * ${window.SATNE_SOFT ? "0.24" : "0.42"} * sun : vec3(1.0, 0.97, 0.9) * 0.1 * (0.3 + l.g);
       c.rgb = c.rgb * k + rimColour * rim * c.a;
     }
     #endif
@@ -705,11 +712,11 @@
         x = x0; y = y0; w = x1 - x0; h = y1 - y0;
         scissor = null;
       }
-      const white = this.atlas.white, [r, g, b, a] = this.state.fill;
+      const white = this.atlas.white, fill = this.state.fill, r = fill[0], g = fill[1], b = fill[2], a = fill[3];
       const alpha = a * this.state.alpha;
-      const corners = this.corners(m, x, y, w, h);
       const cx = white.x + 2, cy = white.y + 2;
-      this.quad(corners, [cx, cy, cx, cy, cx, cy, cx, cy], [white.x, white.y, white.x + 4, white.y + 4], this.atlasRef, white.layer, [r * alpha, g * alpha, b * alpha, alpha], MODE.SOLID, [0, 0], scissor);
+      this.quad(this.corners(m, x, y, w, h, CORNERS), eight(TEXELS, cx, cy, cx, cy, cx, cy, cx, cy), four(RECT, white.x, white.y, white.x + 4, white.y + 4), this.atlasRef, white.layer,
+        four(COLOUR, r * alpha, g * alpha, b * alpha, alpha), MODE.SOLID, NO_FOOT, scissor);
     }
 
     // A gradient's colours as a row of 256 texels on the atlas, kept for the next time. Stops whose see-through differs only by a
@@ -803,8 +810,13 @@
 
     clearRect() {} // the frame starts empty
 
-    corners(m, x, y, w, h) {
+    corners(m, x, y, w, h, into) {
       const x1 = x + w, y1 = y + h;
+      if (into) return eight(into,
+        m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5],
+        m[0] * x1 + m[2] * y + m[4], m[1] * x1 + m[3] * y + m[5],
+        m[0] * x1 + m[2] * y1 + m[4], m[1] * x1 + m[3] * y1 + m[5],
+        m[0] * x + m[2] * y1 + m[4], m[1] * x + m[3] * y1 + m[5]);
       return [
         m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5],
         m[0] * x1 + m[2] * y + m[4], m[1] * x1 + m[3] * y + m[5],
@@ -899,14 +911,16 @@
       this.begin();
       const entry = this.entryFor(source, 0, 0, wide, high);
       if (!entry) return;
-      const rect = [entry.ax, entry.ay, entry.ax + entry.w, entry.ay + entry.h], alpha = this.state.alpha, colour = [1, 1, 1, alpha], mode = this.lit ? MODE.LIT : MODE.BAKED;
+      const rect = four(RECT, entry.ax, entry.ay, entry.ax + entry.w, entry.ay + entry.h), colour = four(COLOUR, 1, 1, 1, this.state.alpha), mode = this.lit ? MODE.LIT : MODE.BAKED;
       const u0 = entry.ax, u1 = entry.ax + entry.w, left = x + entry.sx / fx, right = left + entry.w / fx;
-      for (const [from, to, shift] of bands) {
+      for (let i = 0; i < bands.length; i++) {
+        const band = bands[i], from = band[0], to = band[1], shift = band[2];
         const cy0 = Math.max(from * fy, entry.sy), cy1 = Math.min(to * fy, entry.sy + entry.h);
         if (cy1 <= cy0) continue;
         const x0 = m[0] * (left + shift) + m[4], x1 = m[0] * (right + shift) + m[4], y0 = m[3] * (y + cy0 / fy) + m[5], y1 = m[3] * (y + cy1 / fy) + m[5];
         const v0 = entry.ay + cy0 - entry.sy, v1 = entry.ay + cy1 - entry.sy;
-        this.quad([x0, y0, x1, y0, x1, y1, x0, y1], [u0, v0, u1, v0, u1, v1, u0, v1], rect, entry.tex, entry.layer, colour, mode, [(x0 + x1) / 2, y1]);
+        FOOT[0] = (x0 + x1) / 2; FOOT[1] = y1;
+        this.quad(eight(CORNERS, x0, y0, x1, y0, x1, y1, x0, y1), eight(TEXELS, u0, v0, u1, v0, u1, v1, u0, v1), rect, entry.tex, entry.layer, colour, mode, FOOT);
       }
     }
 
@@ -944,12 +958,13 @@
         qx = x0; qy = y0; qw = x1 - x0; qh = y1 - y0;
         scissor = null;
       }
-      const corners = this.corners(m, qx, qy, qw, qh);
-      const uv = [u0, v0, u1, v0, u1, v1, u0, v1];
-      const rect = [entry.ax, entry.ay, entry.ax + entry.w, entry.ay + entry.h];
+      const corners = this.corners(m, qx, qy, qw, qh, CORNERS);
+      const uv = eight(TEXELS, u0, v0, u1, v0, u1, v1, u0, v1);
+      const rect = four(RECT, entry.ax, entry.ay, entry.ax + entry.w, entry.ay + entry.h);
       // Where it stands: the middle of its lowest edge on the screen.
-      const ys = [corners[1], corners[3], corners[5], corners[7]];
-      const foot = [(corners[0] + corners[2] + corners[4] + corners[6]) / 4, Math.max(...ys)];
+      const foot = FOOT;
+      foot[0] = (corners[0] + corners[2] + corners[4] + corners[6]) / 4;
+      foot[1] = Math.max(corners[1], corners[3], corners[5], corners[7]);
       const alpha = this.state.alpha;
       if (this.casting && this.post.quality > 0 && this.light) this.shadows(corners, uv, rect, entry.tex, entry.layer, foot, alpha, typeof this.casting === "number" ? this.casting : 1);
       this.casting = null;
@@ -969,7 +984,7 @@
         this.quad(corners, uv, rect, entry.tex, entry.layer, [rim.ux, rim.uy, rim.strength, alpha], MODE.RIM, foot, scissor, feet, rim.size);
         return;
       }
-      this.quad(corners, uv, rect, entry.tex, entry.layer, [1, 1, 1, alpha], this.lit ? MODE.LIT : MODE.BAKED, foot, scissor);
+      this.quad(corners, uv, rect, entry.tex, entry.layer, four(COLOUR, 1, 1, 1, alpha), this.lit ? MODE.LIT : MODE.BAKED, foot, scissor);
     }
 
     // The camp's fire lighting a picture from one side: campRim in src/camp.js, done here instead of on a canvas of its own.

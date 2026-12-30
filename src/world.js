@@ -44,11 +44,15 @@ const pick = (list, value) => list[Math.floor(value * list.length) % list.length
 // picture: the bottom stays put, the top leans, and height changes with squash.
 const LEAN_BANDS = 5;
 // How far each band of something leaning is moved over: [from row, to row, by how much].
+// The same lists each time, as it's asked for hundreds of times in a second and what's thrown away has to be cleared: use them at once.
+const leaning = Array.from({ length: LEAN_BANDS }, () => [0, 0, 0]);
 function leanBands(lean, rows) {
-  const bands = Math.min(LEAN_BANDS, rows), list = [];
+  const bands = Math.max(0, Math.min(LEAN_BANDS, Math.ceil(rows))), list = bands === LEAN_BANDS ? leaning : leaning.slice(0, bands);
   for (let band = 0; band < bands; band++) {
     const from = Math.round((band * rows) / bands), to = Math.round(((band + 1) * rows) / bands);
-    list.push([from, to, Math.round(lean * (1 - (from + to) / 2 / rows) * CANVAS_DETAIL) / CANVAS_DETAIL]);
+    list[band][0] = from;
+    list[band][1] = to;
+    list[band][2] = Math.round(lean * (1 - (from + to) / 2 / rows) * CANVAS_DETAIL) / CANVAS_DETAIL;
   }
   return list;
 }
@@ -123,11 +127,15 @@ const SITTING_ON_SOFA = new Set(["eadni", "viellja"]);
 // ------------------------------------------------------------------ the trees
 function addOutline(g, w, h, thick) {
   g.fillStyle = OUTLINE;
+  const data = new Uint32Array(g.getImageData(0, 0, w, h).data.buffer); // all zeros where nothing is drawn, as see-through pixels have no colour
   for (let pass = 0; pass < thick; pass++) {
-    const data = g.getImageData(0, 0, w, h).data;
-    const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3] > 0;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (!solid(x, y) && (solid(x + 1, y) || solid(x - 1, y) || solid(x, y + 1) || solid(x, y - 1))) g.fillRect(x, y, 1, 1);
+    const added = [];
+    for (let y = 0, at = 0; y < h; y++) for (let x = 0; x < w; x++, at++) {
+      if (!data[at] && ((x + 1 < w && data[at + 1]) || (x && data[at - 1]) || (y + 1 < h && data[at + w]) || (y && data[at - w]))) added.push(at);
+    }
+    for (const at of added) {
+      g.fillRect(at % w, Math.floor(at / w), 1, 1);
+      data[at] = 1; // drawn now, for the next line outside it
     }
   }
 }
@@ -375,14 +383,18 @@ function churchPicture(entry, src) {
 
 const STORE_CELL = { width: 32, height: 64 }; // a tile's picture in the world's pixels
 // Where each place made ahead has its tiles, from tools/make_store.py, tools/make_classrooms.py and the rooms of tools/rooms3d.py.
-const madeTiles = () => (placeName === "store" ? window.MAHTTE_STORE : window.MAHTTE_CLASSROOMS?.[placeName] ?? window.MAHTTE_ROOMS?.[placeName]);
+const softStore = !!(window.SATNE_SOFT && window.MAHTTE_STORE_SOFT); // ?look=soft: see src/gl/switch.js
+if (softStore) Object.assign(window.MAHTTE_ANIMALS, window.MAHTTE_SOFT_GOODS);
+const softRooms = window.SATNE_SOFT ? window.MAHTTE_CLASSROOMS_SOFT : null;
+const softHere = (name) => (name === "store" ? softStore : !!softRooms?.[name]);
+const madeTiles = () => (placeName === "store" ? (softStore ? window.MAHTTE_STORE_SOFT : window.MAHTTE_STORE) : (softRooms ?? window.MAHTTE_CLASSROOMS)?.[placeName] ?? window.MAHTTE_ROOMS?.[placeName]);
 const madeSheets = new Map();
 function madeSheet() {
   const key = `${placeName}/${CANVAS_DETAIL}`;
   if (!madeSheets.has(key)) {
     const before = [...madeSheets].find(([other]) => other.startsWith(`${placeName}/`))?.[1];
     madeSheets.clear(); // only this place's, and at one size: the store's is 18 MB at its finest
-    madeSheets.set(key, loadFitted(`art/${placeName}/fixtures.webp`, before));
+    madeSheets.set(key, loadFitted(`art/${placeName}${softHere(placeName) ? "-soft" : ""}/fixtures.webp`, before));
   }
   return madeSheets.get(key);
 }
@@ -519,7 +531,16 @@ function castShadow(g, cx, cy, length, width) {
     const p = picture.getContext("2d");
     p.fillStyle = g.fillStyle;
     p.scale(CANVAS_DETAIL, CANVAS_DETAIL);
-    for (let i = 0; i < length; i++) {
+    // ?look=soft: ever smaller see-through ovals on one another, so that it fades out at its edge.
+    if (window.SATNE_SOFT) {
+      p.transform(1, 0.42, 0, 1, 0, 0);
+      p.globalAlpha = 0.2;
+      for (let k = 0; k < 12; k++) {
+        p.beginPath();
+        p.ellipse(length * 0.46, width / 2 + 1, (length * 0.5 * (12 - k * 0.75)) / 12, (width * 0.55 * (12 - k * 0.85)) / 12, 0, 0, Math.PI * 2);
+        p.fill();
+      }
+    } else for (let i = 0; i < length; i++) {
       const t = i / length;
       const half = Math.max(1, Math.round(width * Math.sin(Math.min(1, t * 1.15 + 0.12) * Math.PI) ** 0.7));
       p.fillRect(i, Math.round(width / 2 + 1 + i * 0.42 - half / 2), 1, half);
@@ -620,7 +641,7 @@ function vehicleShadow(sprite, sun) {
   const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
   const g = canvas.getContext("2d");
   const image = g.createImageData(w, h);
-  const distance = (p) => Math.min(...shapes.map((shape) => shapeDistance(shape, p)));
+  const all = shapes.map(numbered);
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const u = left + (i + 0.5) / DETAIL, v = top + (j + 0.5) / DETAIL;
     const x0 = v + u / 2, y0 = v - u / 2;
@@ -634,7 +655,7 @@ function vehicleShadow(sprite, sun) {
     }
     if (t1 < t0) continue;
     for (let t = t0, k = 0; t <= t1 && k < 48; k++) {
-      const d = distance([x0 + sx * t, y0 + sy * t, sz * t]);
+      const d = nearestDistance(all, x0 + sx * t, y0 + sy * t, sz * t);
       if (d < 0.15) { image.data[(j * w + i) * 4 + 3] = 255; break; }
       t += Math.max(d, 0.25);
     }
@@ -918,26 +939,52 @@ function shapeBounds(shape) {
   return [shape.from.map((v, i) => Math.min(v, shape.to[i]) - r), shape.from.map((v, i) => Math.max(v, shape.to[i]) + r)];
 }
 
-// How far a point is from a smooth shape, negative inside it.
-function shapeDistance(shape, [px, py, pz]) {
-  let d;
+// How far a point is from a smooth shape, negative inside it. It's asked for hundreds of times for each pixel, so a shape is first laid out as
+// plain numbers, and nothing is made anew on the way: with lists and Math.hypot() the same sum took ten times as long.
+const NO_CUTS = new Float64Array(0);
+function numbered(shape) {
+  const cuts = shape.cuts?.length ? Float64Array.from(shape.cuts.flat()) : NO_CUTS, holes = shape.holes?.length ? Float64Array.from(shape.holes.flat()) : NO_CUTS;
   if (shape.kind === "ball") {
-    const [cx, cy, cz] = shape.at, [rx, ry, rz] = shape.radii;
-    const x = px - cx, y = py - cy, z = pz - cz;
-    const k0 = Math.hypot(x / rx, y / ry, z / rz), k1 = Math.hypot(x / (rx * rx), y / (ry * ry), z / (rz * rz));
-    d = k1 === 0 ? -Math.min(rx, ry, rz) : (k0 * (k0 - 1)) / k1;
-  } else if (shape.kind === "tube") {
-    const [ax, ay, az] = shape.from, [bx, by, bz] = shape.to;
-    const ux = bx - ax, uy = by - ay, uz = bz - az;
-    const along = Math.max(0, Math.min(1, ((px - ax) * ux + (py - ay) * uy + (pz - az) * uz) / (ux * ux + uy * uy + uz * uz)));
-    d = Math.hypot(px - ax - ux * along, py - ay - uy * along, pz - az - uz * along) - (shape.r0 + (shape.r1 - shape.r0) * along);
-  } else {
-    const q = [px, py, pz].map((v, i) => Math.abs(v - (shape.low[i] + shape.high[i]) / 2) - (shape.high[i] - shape.low[i]) / 2 + shape.r);
-    d = Math.hypot(...q.map((v) => Math.max(v, 0))) + Math.min(Math.max(...q), 0) - shape.r;
+    const [a, b, c] = shape.at, [d, e, f] = shape.radii;
+    return { kind: 0, a, b, c, d, e, f, g: d * d, h: e * e, i: f * f, j: -Math.min(d, e, f), cuts, holes };
   }
-  for (const [nx, ny, nz, k] of shape.cuts || []) d = Math.max(d, px * nx + py * ny + pz * nz - k);
-  for (const [hx, hy, hz, r] of shape.holes || []) d = Math.max(d, r - Math.hypot(px - hx, py - hy, pz - hz));
+  if (shape.kind === "tube") {
+    const [a, b, c] = shape.from, d = shape.to[0] - a, e = shape.to[1] - b, f = shape.to[2] - c;
+    return { kind: 1, a, b, c, d, e, f, g: d * d + e * e + f * f, h: shape.r0, i: shape.r1 - shape.r0, j: 0, cuts, holes };
+  }
+  const [a, b, c] = shape.low.map((v, i) => (v + shape.high[i]) / 2), [d, e, f] = shape.low.map((v, i) => (shape.high[i] - v) / 2);
+  return { kind: 2, a, b, c, d, e, f, g: shape.r, h: 0, i: 0, j: 0, cuts, holes };
+}
+function numberedDistance(s, px, py, pz) {
+  const x = px - s.a, y = py - s.b, z = pz - s.c;
+  let d;
+  if (s.kind === 0) {
+    const x0 = x / s.d, y0 = y / s.e, z0 = z / s.f, x1 = x / s.g, y1 = y / s.h, z1 = z / s.i;
+    const k0 = Math.sqrt(x0 * x0 + y0 * y0 + z0 * z0), k1 = Math.sqrt(x1 * x1 + y1 * y1 + z1 * z1);
+    d = k1 === 0 ? s.j : (k0 * (k0 - 1)) / k1;
+  } else if (s.kind === 1) {
+    const along = Math.max(0, Math.min(1, (x * s.d + y * s.e + z * s.f) / s.g)), ox = x - s.d * along, oy = y - s.e * along, oz = z - s.f * along;
+    d = Math.sqrt(ox * ox + oy * oy + oz * oz) - (s.h + s.i * along);
+  } else {
+    const qx = Math.abs(x) - s.d + s.g, qy = Math.abs(y) - s.e + s.g, qz = Math.abs(z) - s.f + s.g;
+    const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0);
+    d = Math.sqrt(ox * ox + oy * oy + oz * oz) + Math.min(Math.max(qx, qy, qz), 0) - s.g;
+  }
+  const { cuts, holes } = s;
+  for (let i = 0; i < cuts.length; i += 4) d = Math.max(d, px * cuts[i] + py * cuts[i + 1] + pz * cuts[i + 2] - cuts[i + 3]);
+  for (let i = 0; i < holes.length; i += 4) {
+    const hx = px - holes[i], hy = py - holes[i + 1], hz = pz - holes[i + 2];
+    d = Math.max(d, holes[i + 3] - Math.sqrt(hx * hx + hy * hy + hz * hz));
+  }
   return d;
+}
+function nearestDistance(all, x, y, z) {
+  let least = Infinity;
+  for (let i = 0; i < all.length; i++) {
+    const d = numberedDistance(all[i], x, y, z);
+    if (d < least) least = d;
+  }
+  return least;
 }
 
 const MODEL_LIGHT = (() => {
@@ -949,37 +996,56 @@ const MODEL_LIGHT = (() => {
 // Looks at each pixel along the world's viewing angle until it meets a shape, and lights it in a few flat bands,
 // which is what keeps it looking like pixel art. Slow, but done once for each thing and then kept.
 function* roundModelRows(g, shapes, detail) {
-  const distance = (p) => Math.min(...shapes.map((shape) => shapeDistance(shape, p)));
+  const all = shapes.map(numbered);
   const bounds = shapes.map(shapeBounds);
   const left = Math.floor(Math.min(...bounds.map(([low, high]) => low[0] - high[1]))) + MODEL_ANCHOR.x - 1;
   const right = Math.ceil(Math.max(...bounds.map(([low, high]) => high[0] - low[1]))) + MODEL_ANCHOR.x + 1;
   const top = Math.floor(Math.min(...bounds.map(([low, high]) => (low[0] + low[1]) / 2 - high[2]))) + MODEL_ANCHOR.y - 1;
   const bottom = Math.ceil(Math.max(...bounds.map(([low, high]) => (high[0] + high[1]) / 2 - low[2]))) + MODEL_ANCHOR.y + 1;
   const fine = (edge) => edge * detail;
+  // Which shapes a pixel can see at all: the box each fits in, from the side it's looked at. The others needn't be measured for it.
+  // A wide cone's distance (a lávvu's) is only roughly right, and the steps can go past its edge unless the others keep them short: there, all are measured.
+  const EDGE = 0.2, seen = [], every = all.some((s) => s.kind === 1 && Math.abs(s.i) > 0.3 * Math.sqrt(s.g));
+  const boxes = bounds.map(([low, high]) => [low[0] - high[1], high[0] - low[1], (low[0] + low[1]) / 2 - high[2], (high[0] + high[1]) / 2 - low[2], low[0] - high[2], high[0] - low[2], low[1] - high[2], high[1] - low[2]]);
+  const look = (sx, sy, x0, y0) => {
+    seen.length = 0;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (sx > b[0] - EDGE && sx < b[1] + EDGE && sy > b[2] - EDGE && sy < b[3] + EDGE && x0 > b[4] - EDGE && x0 < b[5] + EDGE && y0 > b[6] - EDGE && y0 < b[7] + EDGE) seen.push(all[i]);
+    }
+    if (every && seen.length) seen.splice(0, seen.length, ...all);
+    return seen.length;
+  };
   for (let py = Math.max(0, fine(top)); py < Math.min(g.canvas.height, fine(bottom)); py++) {
     yield; // a row at a time, for pictures made bit by bit while the game runs
+    let from = 0, to = 0, fill = null; // pixels of one colour side by side are filled in one go
+    const filled = () => { if (fill) { g.fillStyle = fill; g.fillRect(from, py, to - from, 1); } };
     for (let px = Math.max(0, fine(left)); px < Math.min(g.canvas.width, fine(right)); px++) {
     const sx = (px + 0.5) / detail - MODEL_ANCHOR.x, sy = (py + 0.5) / detail - MODEL_ANCHOR.y;
     const x0 = sy + sx / 2, y0 = sy - sx / 2;
-    let t = 40, hit = null;
+    if (!look(sx, sy, x0, y0)) continue;
+    let t = 40, met = false;
     for (let step = 0; step < 70 && t > -40; step++) {
-      const p = [x0 + t, y0 + t, t];
-      const d = distance(p);
+      const d = nearestDistance(seen, x0 + t, y0 + t, t);
       if (d < 0.03) {
-        hit = p;
+        met = true;
         break;
       }
       t -= d / Math.sqrt(3);
     }
-    if (!hit) continue;
-    const shape = shapes.reduce((a, b) => (shapeDistance(a, hit) <= shapeDistance(b, hit) ? a : b));
-    const e = 0.08;
-    const n = [0, 1, 2].map((i) => {
-      const up = [...hit], down = [...hit];
-      up[i] += e;
-      down[i] -= e;
-      return distance(up) - distance(down);
-    });
+    if (!met) continue;
+    const hx = x0 + t, hy = y0 + t, hz = t, hit = [hx, hy, hz];
+    let which = 0;
+    for (let i = 1, least = numberedDistance(seen[0], hx, hy, hz); i < seen.length; i++) {
+      const d = numberedDistance(seen[i], hx, hy, hz);
+      if (d < least) { least = d; which = i; }
+    }
+    const shape = shapes[all.indexOf(seen[which])], e = 0.08;
+    const n = [
+      nearestDistance(seen, hx + e, hy, hz) - nearestDistance(seen, hx - e, hy, hz),
+      nearestDistance(seen, hx, hy + e, hz) - nearestDistance(seen, hx, hy - e, hz),
+      nearestDistance(seen, hx, hy, hz + e) - nearestDistance(seen, hx, hy, hz - e),
+    ];
     const size = Math.hypot(...n) || 1;
     const lit = (n[0] * MODEL_LIGHT[0] + n[1] * MODEL_LIGHT[1] + n[2] * MODEL_LIGHT[2]) / size;
     const inHole = shape.holes?.some(([hx, hy, hz, r]) => Math.hypot(hit[0] - hx, hit[1] - hy, hit[2] - hz) < r + 0.15);
@@ -987,9 +1053,14 @@ function* roundModelRows(g, shapes, detail) {
     const [fx, fy] = shape.turn;
     const built = [hit[0] * fy - hit[1] * fx, hit[1] * fy + hit[0] * fx, hit[2]];
     const colour = inHole ? "#c9992e" : shape.paint ? shape.paint(built) : shape.colour;
-    g.fillStyle = shaded(colour, lit > 0.82 ? 1.14 : lit > 0.45 ? 1 : lit > 0.05 ? 0.84 : 0.68);
-    g.fillRect(px, py, 1, 1);
+    const tone = shaded(colour, lit > 0.82 ? 1.14 : lit > 0.45 ? 1 : lit > 0.05 ? 0.84 : 0.68);
+    if (tone !== fill || px !== to) {
+      filled();
+      [from, fill] = [px, tone];
     }
+    to = px + 1;
+    }
+    filled();
   }
 }
 
@@ -1580,14 +1651,15 @@ const CUT_BUDGET_MS = 2;
 const DOG_BREEDS = { lapinkoira: "suomenlapinkoira", lapinporokoira: "lapinporokoira", pystykorva: "suomenpystykorva", pohjanpystykorva: "pohjanpystykorva", hirvikoira: "norjanhirvikoira", karhukoira: "karjalankarhukoira", husky: "siperianhusky", labradori: "labradorinnoutaja" };
 let dogBreed = "lapinkoira";
 const chooseDogBreed = () => { const breeds = Object.keys(DOG_BREEDS); dogBreed = breeds[Math.floor(Math.random() * breeds.length)]; };
+const sheetFile = (sprite) => (softStore && window.MAHTTE_SOFT_GOODS[sprite] ? `art/store-soft/${sprite}.webp` : `art/animals/${sprite}.png`);
 function askForSheet(sprite) {
-  if (window.MAHTTE_ANIMALS?.[sprite] && !bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new FetchedPicture()), { src: `art/animals/${sprite}.png`, usedAt: placesOpened }));
+  if (window.MAHTTE_ANIMALS?.[sprite] && !bakedSheets.has(sprite)) bakedSheets.set(sprite, Object.assign(tryWhenOnline(new FetchedPicture()), { src: sheetFile(sprite), usedAt: placesOpened }));
 }
 // The pictures on the forest animals' word cards, all in one small file (make_cards() in tools/make_animals.py): with the animals in 3D,
 // nothing else needs their big sheets. Unpacked while cards are being made, and packed again soon after.
-const CARDS_REST_MS = 5000;
+const CARDS_REST_MS = 5000, SOFT_CARDS = window.SATNE_SOFT ? 2 : 0; // ?look=soft: the same places in a sheet twice as fine, from tools/make_cards_soft.py
 let animalCards = null, cardsRest = 0;
-const askForCards = () => (animalCards ??= Object.assign(tryWhenOnline(new FetchedPicture()), { src: "art/animals/cards.png" }));
+const askForCards = () => (animalCards ??= Object.assign(tryWhenOnline(new FetchedPicture()), { src: SOFT_CARDS ? "art/forest-soft/cards.webp" : "art/animals/cards.png" }));
 const hasCard = (name) => !!window.MAHTTE_ANIMAL_CARDS?.[name] && !askForCards().failed;
 // An animal's card picture, or null for the moment it takes to load.
 function animalCard(name, detail) {
@@ -1601,7 +1673,8 @@ function animalCard(name, detail) {
   const c = Object.assign(document.createElement("canvas"), { width: Math.ceil(w * scale), height: Math.ceil(h * scale) });
   const g = c.getContext("2d", READ_BACK);
   g.imageSmoothingQuality = "high";
-  g.drawImage(animalCards.source, x, y, w, h, 0, 0, c.width, c.height);
+  const fine = SOFT_CARDS || 1;
+  g.drawImage(animalCards.source, x * fine, y * fine, w * fine, h * fine, 0, 0, c.width, c.height);
   c.detail = detail;
   return c;
 }
@@ -1745,6 +1818,8 @@ function modelImage(sprite, facing, frame, headFacing = facing, colour) {
       queueFinePicture(key, sprite, facing, frame, headFacing, colour);
       return modelImages.get(key) ?? plainModelImage(sprite, facing, frame, headFacing, colour);
     }
+    // Behind the guide, a store's things are made one at a time by buildStoreAhead(), and the world is drawn without those still to come.
+    if (drawingWorld && roundLoading && isShop(theme?.place)) return NOTHING_YET;
     modelImages.set(key, makeModelImage(sprite, facing, frame, headFacing, colour, viewDetail));
   }
   return modelImages.get(key);
@@ -1813,7 +1888,7 @@ const CHAIR_LOOK = { size: 0.3, seat: 6, backBottom: 3, backTop: 18, edge: "#3a2
 const CHAIR_PICTURE = { w: 28, h: 36, foot: 22 };
 const chairPictures = {};
 function drawMadeChair(chair, part) {
-  chairPictures[part] ??= Object.assign(keepTrying(new Image()), { src: `art/classroom/chair-${part}.png` });
+  chairPictures[part] ??= Object.assign(keepTrying(new Image()), { src: `art/classroom${softRooms ? "-soft" : ""}/chair-${part}.png` });
   ctx.lit = false; // made with its light in, as the room was
   if (chairPictures[part].complete && chairPictures[part].naturalWidth) ctx.drawImage(chairPictures[part], isoX(chair.x, chair.y) - CHAIR_PICTURE.w / 2, isoY(chair.x, chair.y) - CHAIR_PICTURE.foot, CHAIR_PICTURE.w, CHAIR_PICTURE.h);
   ctx.lit = true;
@@ -1863,6 +1938,12 @@ function paintPuff(puff, now) {
   for (let i = 0; i < puff.count; i++) {
     const angle = (i / puff.count) * Math.PI * 2 + puff.born;
     const r = (puff.step ? 2 + (i % 3) : 3) + age * (puff.step ? 5 : 9);
+    if (window.SATNE_SOFT) {
+      ctx.globalAlpha = (puff.step ? 0.6 : 0.55) * strength;
+      softSpot(puff.colour || "226, 212, 178", x0 + Math.cos(angle) * r, y0 + Math.sin(angle) * r * 0.5 - age * (puff.step ? 7 : 3), (puff.step ? 6 : 5) * (0.7 + age * 0.7));
+      ctx.globalAlpha = 1;
+      continue;
+    }
     const size = puff.step ? (age < 0.5 ? 3 : age < 0.8 ? 2 : 1) : age > 0.65 ? 1 : 2;
     ctx.fillRect(Math.round(x0 + Math.cos(angle) * r), Math.round(y0 + Math.sin(angle) * r * 0.5 - age * (puff.step ? 7 : 3)), size, size);
   }
@@ -1898,7 +1979,7 @@ function paintCarried(cx, cy, [dx, dy]) {
 const calmWind = matchMedia("(prefers-reduced-motion: reduce)");
 // The forest's ground, in pieces from tools/make_forest.py that load as they come near. Only the river and a little grass move, gently.
 const FOREST_CHUNK = 512 / FOREST_DETAIL; // in the world's pixels
-const MADE_GROUNDS = { forest: { folder: "art/forest", back: "#14302a" }, store: { folder: "art/store", back: "#191614" }, classroom: { folder: "art/classroom", back: "#191614" }, lesson: { folder: "art/lesson", back: "#191614" }, library: { folder: "art/library", back: "#191614" }, home: { folder: "art/home", back: "#191614" }, city: { folder: "art/city", back: "#23262c" }, gearstore: { folder: "art/gearstore", back: "#191614" } };
+const MADE_GROUNDS = { forest: { folder: window.SATNE_SOFT ? "art/forest-soft" : "art/forest", back: "#14302a" }, store: { folder: softStore ? "art/store-soft" : "art/store", back: "#191614" }, classroom: { folder: softRooms ? "art/classroom-soft" : "art/classroom", back: "#191614" }, lesson: { folder: softRooms ? "art/lesson-soft" : "art/lesson", back: "#191614" }, library: { folder: "art/library", back: "#191614" }, home: { folder: "art/home", back: "#191614" }, city: { folder: "art/city", back: "#23262c" }, gearstore: { folder: "art/gearstore", back: "#191614" } };
 const forestChunks = new Map();
 function forestChunk(folder, column, row) {
   const key = `${folder}/ground-${column}-${row}.webp`;
@@ -1939,6 +2020,22 @@ function forestLifeSpots() {
 }
 function paintForestLife(now, seen) {
   const { glints, blades } = forestLifeSpots();
+  if (window.SATNE_SOFT) {
+    for (const { cx, cy, own } of glints) {
+      if (!seen(cx, cy)) continue;
+      own.forEach((s, i) => {
+        if (i && s < 0.6) return; // fewer than in the other look, as these are longer
+        const along = (now / (4200 + s * 2600) + s) % 1, long = 9 + s * 7;
+        ctx.globalAlpha = Math.sin(along * Math.PI) * 0.26;
+        ctx.drawImage(softPicture("glint"), cx - 14 + along * 14 + s * 5, cy + 3 + along * 7 + i * 4 + s * 2, long, long * 0.6);
+      });
+    }
+    ctx.globalAlpha = 1;
+    for (const { cx, cy, x, y, time } of blades) {
+      if (seen(cx, cy)) ctx.drawImage(softPicture(`tuft${calmWind.matches ? 0 : Math.round(Math.sin(now / 2200 + time) * 6)}`), x - 2, y - 4.5, 4, 5);
+    }
+    return;
+  }
   // Long soft glints drifting along the flow, fading in and out.
   ctx.fillStyle = "#bee4f8";
   for (const { cx, cy, own } of glints) {
@@ -1958,6 +2055,68 @@ function paintForestLife(now, seen) {
   ctx.fillStyle = "#a4d67a";
   for (const { x, y, time } of inView) ctx.fillRect(x + (calmWind.matches ? 0 : Math.sin(now / 2200 + time) * 0.45), y - 3, 0.5, 1.75);
 }
+
+// ?look=soft: the small things that are otherwise drawn in squares, each made once as a smooth picture, 16 pixels to one of the world's or so.
+const softPictures = new Map();
+function softPicture(what) {
+  if (softPictures.has(what)) return softPictures.get(what);
+  const c = Object.assign(document.createElement("canvas"), { width: 64, height: 64 }), g = c.getContext("2d");
+  const fading = (rgb, middle = 0) => {
+    const fill = g.createRadialGradient(0, 0, 0, 0, 0, 32);
+    fill.addColorStop(0, `rgba(${rgb}, 1)`);
+    fill.addColorStop(middle, `rgba(${rgb}, 1)`);
+    fill.addColorStop(1, `rgba(${rgb}, 0)`);
+    return fill;
+  };
+  if (what === "glint") { // along the river, which runs down the screen by half of what it goes across
+    c.height = 38;
+    g.translate(32, 19);
+    g.rotate(Math.atan(0.5));
+    g.scale(1, 0.17);
+    g.fillStyle = fading("214, 240, 250");
+    g.beginPath(); g.arc(0, 0, 32, 0, 7); g.fill();
+  } else if (what.startsWith("tuft")) { // three blades, leaning
+    c.height = 80;
+    const sway = Number(what.slice(4)) * 1.2;
+    for (const [from, to, top, tone] of [[24, 12, 26, "#3f8a45"], [40, 50, 20, "#4f9e4c"], [32, 33, 8, "#6fb85c"]]) {
+      g.fillStyle = tone;
+      g.beginPath();
+      g.moveTo(from - 5, 76);
+      g.quadraticCurveTo(from - 3, 44, to + sway, top);
+      g.quadraticCurveTo(from + 5, 48, from + 5, 76);
+      g.fill();
+    }
+  } else if (what === "star") {
+    g.translate(32, 33);
+    for (const [size, tone] of [[30, "#f2b632"], [24, "#ffe08a"]]) {
+      g.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 ? size * 0.48 : size, a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+        g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.closePath();
+      g.lineJoin = "round";
+      g.lineWidth = 3;
+      g.fillStyle = g.strokeStyle = tone;
+      g.fill(); g.stroke();
+    }
+  } else if (what === "marker") {
+    g.lineJoin = "round";
+    for (const [width, tone] of [[15, "#c98a1c"], [9, "#ffd25a"]]) {
+      g.beginPath();
+      g.moveTo(11, 14); g.lineTo(53, 14); g.lineTo(32, 46); g.closePath();
+      g.lineWidth = width;
+      g.fillStyle = g.strokeStyle = tone;
+      g.fill(); g.stroke();
+    }
+  } else { // a puff or a speck, in this colour
+    g.translate(32, 32);
+    g.fillStyle = fading(what, 0.25);
+    g.fillRect(-32, -32, 64, 64);
+  }
+  return softPictures.set(what, c).get(what);
+}
+const softSpot = (rgb, x, y, wide) => ctx.drawImage(softPicture(rgb), x - wide / 2, y - wide / 2, wide, wide);
 
 // With #fps on the address, how many pictures a second are being drawn, for trying out how fast the game runs.
 const frameTimes = [];
@@ -2061,7 +2220,7 @@ function drawWorldNow(now) {
     // Whoever sits leans against the back, and it's in front of them, as it's nearer. In a lesson every chair has someone.
     scene.push({ d: chair.x + chair.y + (chair === me.sittingOn || theme?.lesson ? 0.2 : 0.01), box: chairBox, paint: () => drawChairBack(chair) });
   }
-  const lookedFor = placeName === "forest" ? objects.map((o) => [o.x + o.y + 1, isoX(o.x + 0.5, o.y + 0.5), isoY(o.x + 0.5, o.y + 0.5)]) : [];
+  const lookedFor = placeName === "forest" ? objects.map((o) => ({ depth: o.x + o.y + 1, ox: isoX(o.x + 0.5, o.y + 0.5), oy: isoY(o.x + 0.5, o.y + 0.5) })) : [];
   for (const t of treeMap) {
     // Only what can reach the view, with room for its lean. Tall trees were too many of those to draw just in case.
     if (t.block ? !seen(t.x, t.y, 70) : t.x + t.image.width / 2 + 3 < camX || t.x - t.image.width / 2 - 3 > camX + VIEW_W || t.y + 4 + (t.foot ?? 0) < camY || t.y - t.image.height > camY + VIEW_H) continue;
@@ -2070,7 +2229,7 @@ function drawWorldNow(now) {
     // Not in the store: there a shelf, a crate or a sign in front of the character stays solid and hides them, as it would (user, 2026-11-09).
     const covers = placeName !== "store" && !"CMETHXZD".includes(MAP[t.ty]?.[t.tx]) && t.mx + t.my > me.x + me.y && footX + 8 > left && footX - 8 < left + t.image.width && footY > top && footY - 30 < t.y;
     // In the forest, an animal behind a tree shows through it too, as there it's what's being looked for.
-    const hidesThing = !t.block && lookedFor.some(([depth, ox, oy]) => depth < t.mx + t.my && ox + 8 > left && ox - 8 < left + t.image.width && oy > top && oy - 16 < t.y);
+    const hidesThing = !t.block && lookedFor.some(({ depth, ox, oy }) => depth < t.mx + t.my && ox + 8 > left && ox - 8 < left + t.image.width && oy > top && oy - 16 < t.y);
     const in3d = t.name && trees3d?.of(t.name, t.turned);
     if (!in3d && t.image.fine && !fittedFine(t.image)) continue; // a tree's picture still loading; a doubled block's is a canvas, ready at once
     const madeBox = t.made && [t.x - 16 + t.made[4] / 4, t.y - 62 + t.made[5] / 4, t.x - 16 + (t.made[4] + t.made[2]) / 4, t.y - 62 + (t.made[5] + t.made[3]) / 4];
@@ -2112,12 +2271,12 @@ function drawWorldNow(now) {
   }
   if (placeName === "forest") {
     const church = FOREST_CHURCH;
-    forestChurchImage = churchPicture(forestChurchImage, "art/forest/church.png");
+    forestChurchImage = churchPicture(forestChurchImage, window.SATNE_SOFT ? "art/forest-soft/church.webp" : "art/forest/church.png");
     const churchNow = fittedNow(forestChurchImage);
     const middleX = (church.x0 + church.x1) / 2, middleY = (church.y0 + church.y1) / 2;
     const left = isoX(middleX, middleY) - church.ax, top = isoY(middleX, middleY) - church.ay;
     if (churchNow && seen(left + church.w / 2, top + church.h / 2, 240)) {
-      forestFenceImage = churchPicture(forestFenceImage, "art/forest/church-fence.png");
+      forestFenceImage = churchPicture(forestFenceImage, window.SATNE_SOFT ? "art/forest-soft/church-fence.webp" : "art/forest/church-fence.png");
       const fenceNow = fittedNow(forestFenceImage);
       const inYard = me.x < church.x1 && me.y < church.y1;
       // In the open part of the yard, by the gable and in the corner between the arms, the character is in front of the church.
@@ -2291,6 +2450,11 @@ function drawWorldNow(now) {
       ctx.globalAlpha = thing.alpha ?? 1;
       if (thing.marker) {
         // Points out the basket to take first.
+        if (window.SATNE_SOFT) {
+          ctx.drawImage(softPicture("marker"), cx - 6.5, cy - 14, 13, 13);
+          ctx.globalAlpha = 1;
+          return;
+        }
         ctx.fillStyle = "#ffd25a";
         for (let row = 0; row < 5; row++) ctx.fillRect(cx - 5 + row, cy - 12 + row, 11 - row * 2, 1);
         ctx.globalAlpha = 1;
@@ -2458,6 +2622,10 @@ function drawWorldNow(now) {
   if (knocked !== null && knocked >= KNOCK.sitAt && knocked < KNOCK.wipeAt) {
     for (let i = 0; i < 3; i++) {
       const angle = now / 170 + (i * Math.PI * 2) / 3;
+      if (window.SATNE_SOFT) {
+        ctx.drawImage(softPicture("star"), footX + Math.cos(angle) * 9 - 2.5, footY - 27.5 + Math.sin(angle) * 3, 5, 5);
+        continue;
+      }
       const x = footX + Math.round(Math.cos(angle) * 9), y = footY - 25 + Math.round(Math.sin(angle) * 3);
       ctx.fillStyle = "#ffe08a";
       ctx.fillRect(x - 1, y, 3, 1);
@@ -2484,6 +2652,14 @@ function drawWorldNow(now) {
     for (let i = 0; i < 10; i++) {
       const angle = (i / 10) * Math.PI * 2 + age;
       const r = 3 + age * 16;
+      if (window.SATNE_SOFT) {
+        const x = sx + Math.cos(angle) * r, y = sy + Math.sin(angle) * r * 0.6 - age * 6, wide = 4.5 * (1 - age * 0.6);
+        ctx.globalAlpha = Math.min(1, (1 - age) * 2.5);
+        if (i % 2) softSpot("255, 236, 150", x, y, wide);
+        else ctx.drawImage(softPicture("star"), x - wide / 2, y - wide / 2, wide, wide);
+        ctx.globalAlpha = 1;
+        continue;
+      }
       ctx.fillStyle = i % 2 ? "#fff3b0" : "#ffc93c";
       ctx.fillRect(Math.round(sx + Math.cos(angle) * r), Math.round(sy + Math.sin(angle) * r * 0.6 - age * 6), age > 0.6 ? 1 : 2, age > 0.6 ? 1 : 2);
     }
@@ -2495,6 +2671,12 @@ function drawWorldNow(now) {
     const wrap = (value, size) => ((value % size) + size) % size;
     const x = wrap(noise(i, 4) * 1200 + now / (160 + i * 16) + Math.sin(now / 2400 + i) * 5 - camX, VIEW_W + 40);
     const y = wrap(noise(i, 8) * 900 + Math.sin(now / 1900 + i * 2) * 5 + now / (420 + i * 30) - camY, VIEW_H + 40);
+    if (window.SATNE_SOFT) {
+      ctx.globalAlpha = 0.55;
+      softSpot("255, 250, 215", camX + x - 20, camY + y - 20, i % 3 ? 1.6 : 2.2);
+      ctx.globalAlpha = 1;
+      continue;
+    }
     ctx.fillStyle = i % 3 ? "rgba(255, 250, 215, 0.42)" : "rgba(255, 255, 255, 0.6)";
     ctx.fillRect(camX + x - 20, camY + y - 20, 0.6, 0.6);
   }

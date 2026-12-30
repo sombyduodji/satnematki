@@ -1,7 +1,7 @@
 "use strict";
 // The forest's animals as real 3D models, drawn anew by the GPU in every frame. The fox was the first, on 2026-12-29.
 //
-// The models are art/animals/<name>.mesh, made by tools/make_meshes.py from the same shapes as the sheets, and they're lit in the same flat
+// The models are art/animals/<name>.model, made by tools/make_meshes.py from the same shapes as the sheets, and they're lit in the same flat
 // bands with the same dark line round them. Legs, head, tail and wings move by themselves, so an animal can face any way and be anywhere
 // between two poses. Each is drawn into a small picture of its own before the world is, and the game then draws that as it would one from a
 // sheet: what's in front of it covers it, and the light falls on it, as before. Its shadow in the sun is its own shape too, laid on the ground.
@@ -78,6 +78,26 @@
     float lit = dot(normalize(vNormal), normalize(vec3(-0.35, 0.45, 0.82))); // LIGHT and BANDS in tools/make_animals.py
     oColour = vec4(min(vColour * (lit > 0.82 ? 1.14 : lit > 0.45 ? 1.0 : lit > 0.05 ? 0.84 : 0.68), 1.0), 1.0);
   }`;
+  // ?look=soft: light that goes smoothly round the body, with a paler rim against the sky, and no line.
+  const SOFT_FS = `#version 300 es
+  precision highp float;
+  in vec3 vNormal; in vec3 vColour; in float vUp;
+  uniform bool uShadow, uFloor;
+  out vec4 oColour;
+  void main() {
+    if (uFloor && vUp < 0.0) discard;
+    if (uShadow) { oColour = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    vec3 n = normalize(vNormal);
+    float lit = dot(n, normalize(vec3(-0.35, 0.45, 0.82)));
+    float sun = smoothstep(-0.35, 1.0, lit), rim = pow(1.0 - max(dot(n, normalize(vec3(1.0))), 0.0), 3.0);
+    vec3 c = vColour * mix(vec3(0.6, 0.62, 0.72), vec3(1.2, 1.17, 1.1), sun) * (0.94 + 0.06 * n.z);
+    oColour = vec4(min(c + rim * 0.07, 1.0), 1.0);
+  }`;
+  const SOFT_EDGE_FS = `#version 300 es
+  precision highp float; precision highp int;
+  uniform highp sampler2D uColour;
+  out vec4 oColour;
+  void main() { oColour = texelFetch(uColour, ivec2(gl_FragCoord.xy), 0); }`; // its edges are see-through already: see Samples
   const LINES_VS = `#version 300 es
   void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
   const LINES_FS = `#version 300 es
@@ -217,18 +237,30 @@
   // ------------------------------------------------------------------ where the parts go: matrices by columns, as the GPU takes them
   const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
   const move = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
-  const about = ([x, y, z], turn) => mul(mul(move(x, y, z), turn), move(-x, -y, -z));
-  const nodded = (at, degrees) => { const a = (degrees * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return about(at, new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1])); };
-  const yawed = (at, degrees) => { const a = (degrees * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return about(at, new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])); };
-  const NOWHERE = [0, 0, 0], SQUIRREL_MIDDLE = [0, -0.8, 2.6], HOP_MIDDLE = [0, 0, 4];
+  // The same for where an animal's parts go, in matrices used again and again: a pose takes some twenty, at once done with, and the pool has more.
+  const pool = Array.from({ length: 64 }, () => new Float32Array(16));
+  let taken = 0;
+  const kept = () => pool[taken = (taken + 1) % pool.length];
+  const times = (a, b) => {
+    const o = kept().fill(0);
+    for (let c = 0; c < 16; c += 4) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c + r] += a[k * 4 + r] * b[c + k]; // as mul(), rounded alike
+    return o;
+  };
+  const moved = (x, y, z) => { const o = kept().fill(0); o[0] = o[5] = o[10] = o[15] = 1; o[12] = x; o[13] = y; o[14] = z; return o; };
+  // Turned round a point: nodded, up and down; yawed, to the sides.
+  const about = (at, turn) => times(times(moved(at[0], at[1], at[2]), turn), moved(-at[0], -at[1], -at[2]));
+  const nodded = (at, degrees) => { const a = (degrees * Math.PI) / 180, o = moved(0, 0, 0); o[5] = o[10] = Math.cos(a); o[6] = Math.sin(a); o[9] = -o[6]; return about(at, o); };
+  const yawed = (at, degrees) => { const a = (degrees * Math.PI) / 180, o = moved(0, 0, 0); o[0] = o[5] = Math.cos(a); o[1] = Math.sin(a); o[4] = -o[1]; return about(at, o); };
+  const NOWHERE = [0, 0, 0], SQUIRREL_MIDDLE = [0, -0.8, 2.6], HOP_MIDDLE = [0, 0, 4], middle = [0, 0, 0];
   function partsFor(mesh, p) {
-    const { neck = NOWHERE, root = NOWHERE } = mesh, squirrel = mesh.kind === "squirrel", up = move(0, 0, p[LIFT]);
-    const body = mul(up, nodded(squirrel ? SQUIRREL_MIDDLE : [0, 0, root[2]], -p[TILT]));
-    const head = mul(mul(mul(body, move(0, p[HEAD_ON], -p[HEAD_DROP])), nodded(neck, -p[NOD])), yawed(neck, p[HEAD_YAW]));
-    const tail = mul(mul(squirrel ? up : body, nodded(root, -p[TAIL_UP])), yawed(root, p[TAIL_YAW])); // a squirrel's streams out behind by itself
+    const { neck = NOWHERE, root = NOWHERE } = mesh, squirrel = mesh.kind === "squirrel", up = moved(0, 0, p[LIFT]);
+    middle[2] = root[2];
+    const body = times(up, nodded(squirrel ? SQUIRREL_MIDDLE : middle, -p[TILT]));
+    const head = times(times(times(body, moved(0, p[HEAD_ON], -p[HEAD_DROP])), nodded(neck, -p[NOD])), yawed(neck, p[HEAD_YAW]));
+    const tail = times(times(squirrel ? up : body, nodded(root, -p[TAIL_UP])), yawed(root, p[TAIL_YAW])); // a squirrel's streams out behind by itself
     return [body, head, tail];
   }
-  const wholeFor = (p) => (p[LEAN] ? mul(move(0, 0, -p[DROP]), nodded(HOP_MIDDLE, -p[LEAN])) : move(0, 0, -p[DROP]));
+  const wholeFor = (p) => (p[LEAN] ? times(moved(0, 0, -p[DROP]), nodded(HOP_MIDDLE, -p[LEAN])) : moved(0, 0, -p[DROP]));
 
   // The room one takes in the world's pixels, left, up, across and down of where it stands, with some to spare for its poses; and its shadow's.
   function roomFor(mesh, air) {
@@ -241,17 +273,38 @@
     return [left, over, left + Math.ceil(wide + Math.max(0, across * high)), over + Math.ceil(wide / 2 + 2 + Math.max(0, down * high))];
   }
 
+  // A model's file, unpacked: see tools/model_file.py. The points as the GPU takes them, so many bytes each: where it is, and then its other
+  // columns in turn; and any columns after those as they are.
+  function opened(file, bytes, columns) {
+    const long = new DataView(file).getUint32(0, true), mesh = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, long)));
+    const from = new Uint8Array(file, 4 + long), n = mesh.points, t = mesh.corners / 3, end = from.length - t * 6;
+    const points = new Uint8Array(n * bytes), at = new Int16Array(points.buffer), triangles = new Uint16Array(t * 3), wide = bytes / 2;
+    for (let axis = 0, start = 0; axis < 3; axis++, start += n * 2) {
+      for (let i = 0, v = 0, to = axis; i < n; i++, to += wide) at[to] = v = v + from[start + i] + from[start + n + i] * 256;
+    }
+    for (let j = 0; j < columns; j++) for (let i = 0, start = (6 + j) * n, to = 6 + j; i < n; i++, to += bytes) points[to] = from[start + i];
+    for (let i = 0, v = 0; i < t; i++) {
+      const k = end + i;
+      triangles[i * 3] = v = (v + from[k] + from[k + t] * 256) & 65535;
+      triangles[i * 3 + 1] = v + from[k + t * 2] + from[k + t * 3] * 256;
+      triangles[i * 3 + 2] = v + from[k + t * 4] + from[k + t * 5] * 256;
+    }
+    return { mesh, points, triangles, more: from.subarray((6 + columns) * n, end) };
+  }
+
   // A model's triangles with the points near each other taken as one: enough for a shadow, and for the animal itself on a small screen.
   // turnedAlike: only those that face the same way, so that an ear keeps both its sides.
-  function coarser(file, from, mesh, step, turnedAlike) {
-    const points = new DataView(file, from, mesh.points * 20), triangles = new Uint16Array(file.slice(from + mesh.points * 20, from + mesh.points * 20 + mesh.corners * 2));
-    const first = new Map(), as = new Uint16Array(mesh.points), cell = (at) => Math.floor(points.getInt16(at, true) / 256 / step) + 256;
-    for (let i = 0, at = 0; i < mesh.points; i++, at += 20) {
-      const shade = (points.getUint8(at + 12) + points.getUint8(at + 13) + points.getUint8(at + 14)) >> 7; // light and dark apart: the glint in an eye
-      const way = turnedAlike ? (points.getInt8(at + 8) > 0) + 2 * (points.getInt8(at + 9) > 0) + 4 * (points.getInt8(at + 10) > 0) + 8 * shade : 0;
-      const key = `${((cell(at) * 1024 + cell(at + 2)) * 1024 + cell(at + 4))}/${points.getUint16(at + 6) * 64 + way}`;
-      if (!first.has(key)) first.set(key, i);
-      as[i] = first.get(key);
+  function coarser({ points: count }, points, triangles, step, turnedAlike) {
+    const at = new Int16Array(points.buffer), way = new Int8Array(points.buffer);
+    const first = new Map(), as = new Uint16Array(count), cell = (value) => Math.floor(value / 256 / step) + 256;
+    for (let i = 0, p = 0; i < count; i++, p += 20) {
+      const shade = (points[p + 12] + points[p + 13] + points[p + 14]) >> 7; // light and dark apart: the glint in an eye
+      const ways = turnedAlike ? (way[p + 8] > 0) + 2 * (way[p + 9] > 0) + 4 * (way[p + 10] > 0) + 8 * shade : 0;
+      // One number of all that has to be alike, which still fits a double exactly: 30 bits, and 22.
+      const key = ((cell(at[i * 10]) * 1024 + cell(at[i * 10 + 1])) * 1024 + cell(at[i * 10 + 2])) * 4194304 + (points[p + 6] * 256 + points[p + 7]) * 64 + ways;
+      const known = first.get(key);
+      if (known === undefined) first.set(key, i);
+      as[i] = known ?? i;
     }
     const kept = [];
     for (let i = 0; i < triangles.length; i += 3) {
@@ -259,6 +312,44 @@
       if (a !== b && b !== c && a !== c) kept.push(a, b, c);
     }
     return kept;
+  }
+
+  // ?look=soft: the models are drawn with several samples to a pixel, so that their edges are smooth, and then brought together in a plain
+  // picture. room() gives what to draw into, and gather() brings the first w by h pixels together. to: a texture, or an array, whose first
+  // layer it is.
+  const SAMPLES = window.SATNE_SOFT ? 4 : 0;
+  class Samples {
+    constructor(gl) { Object.assign(this, { gl, into: gl.createFramebuffer(), from: null, colour: null }); }
+    room(from, to, w, h, array = false, samples = SAMPLES) {
+      const gl = this.gl;
+      this.away();
+      this.from = from;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.into);
+      if (array) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, to, 0, 0);
+      else gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, to, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, from);
+      [this.colour, this.depth] = [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]].map(([kind, at]) => {
+        const buffer = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, kind, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, buffer);
+        return buffer;
+      });
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    }
+    gather(w, h) {
+      const gl = this.gl;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.from);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.into);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
+    }
+    away() {
+      if (!this.colour) return;
+      this.gl.deleteRenderbuffer(this.colour);
+      this.gl.deleteRenderbuffer(this.depth);
+      this.colour = this.depth = null;
+    }
   }
 
   class Animals3d {
@@ -273,8 +364,9 @@
     }
 
     has(name) { return MESHES.has(name) && this.state !== "failed"; }
-    get sources() { return [[MODEL_VS, MODEL_FS], [LINES_VS, LINES_FS]]; }
-    fileOf(name) { return `art/animals/${name}.mesh`; }
+    get sources() { return window.SATNE_SOFT ? [[MODEL_VS, SOFT_FS], [LINES_VS, SOFT_EDGE_FS]] : [[MODEL_VS, MODEL_FS], [LINES_VS, LINES_FS]]; }
+    get direct() { return SAMPLES > 0; } // see gathered()
+    fileOf(name) { return `art/animals/${name}.model`; }
     ready(name) { return this.state === "ready" && !!this.meshes.get(name); }
 
     // Asks for a model. Resolves when it can be drawn, or it's known that it can't.
@@ -341,46 +433,47 @@
       if (this.page) {
         gl.deleteTexture(this.page.texture);
         gl.deleteTexture(this.colour);
-        gl.deleteRenderbuffer(this.depth);
+        if (this.depth) gl.deleteRenderbuffer(this.depth);
       }
       gl.activeTexture(gl.TEXTURE3);
-      this.colour = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, this.colour);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, PAGE_W, rows);
-      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
-      gl.bindTexture(gl.TEXTURE_2D, null);
-      this.depth = gl.createRenderbuffer();
-      gl.bindRenderbuffer(gl.RENDERBUFFER, this.depth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, PAGE_W, rows);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawing);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colour, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depth);
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+      if (!this.direct) {
+        this.colour = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.colour);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, PAGE_W, rows);
+        for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        this.depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, this.depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, PAGE_W, rows);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawing);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.colour, 0);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depth);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+      }
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, page);
       gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, PAGE_W, rows, 1);
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
       this.page = { texture: page, w: PAGE_W, h: rows };
       this.stats.page = rows;
+      this.sampled = 0; // see gathered()
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.keeping);
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, page, 0, 0);
       return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     }
 
     take(file) {
-      const gl = this.gl, long = new DataView(file).getUint32(0, true);
-      const mesh = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, long)));
+      const gl = this.gl, { mesh, points, triangles: all } = opened(file, 20, 14);
       mesh.array = gl.createVertexArray();
       gl.bindVertexArray(mesh.array);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(file, 4 + long, mesh.points * 20), gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
       gl.vertexAttribPointer(0, 3, gl.SHORT, false, 20, 0);
       gl.vertexAttribIPointer(1, 2, gl.UNSIGNED_BYTE, 20, 6);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
       // All its triangles, then a lighter set for small screens, and one for the shadow. Where each starts, and how many corners it has.
-      const all = new Uint16Array(file.slice(4 + long + mesh.points * 20, 4 + long + mesh.points * 20 + mesh.corners * 2));
-      const light = coarser(file, 4 + long, mesh, 0.5 / mesh.scale, true), shade = coarser(file, 4 + long, mesh, 1 / mesh.scale, false);
+      const light = coarser(mesh, points, all, 0.5 / mesh.scale, true), shade = coarser(mesh, points, all, 1 / mesh.scale, false);
       mesh.sets = { all: [0, all.length], light: [all.length * 2, light.length], shade: [(all.length + light.length) * 2, shade.length] };
       const every = new Uint16Array(all.length + light.length + shade.length);
       every.set(all);
@@ -473,9 +566,51 @@
       return one;
     }
 
+    // ?look=soft: with no line to draw round them, the animals and their shadows go straight onto the page, in one go. Only as many rows as are
+    // needed have the several samples, as a phone's GPU works through them all, used or not (a Nothing Phone (2a): 60 frames a second, not 90).
+    gathered(ones, sun) {
+      const gl = this.gl, at = this.at;
+      const rows = Math.max(...ones.flatMap(({ cell, shadeCell }) => [cell, shadeCell].map((c) => (c ? c.y + c.h : 0))));
+      const samples = this.small ? 0 : SAMPLES; // on a small screen they're shown at half their size, which makes the edges smooth already
+      if (rows > this.sampled || samples !== this.samples.each) {
+        this.samples ??= new Samples(gl);
+        this.samples.each = samples;
+        this.samples.room(this.drawing, this.page.texture, PAGE_W, this.sampled = Math.min(this.page.h, Math.ceil(rows / 64) * 64), true, samples);
+      }
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(0, 0, 0, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.drawing);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(this.programs[0]);
+      if (sun) gl.uniform2f(at.uSun, sun[0], sun[1]);
+      for (const one of ones) {
+        const { cell, shadeCell, mesh } = one;
+        one.bottom = Math.min(cell.h, Math.ceil((cell.room[1] + one.low) * DETAIL));
+        this.pose(one);
+        gl.uniform1i(at.uShadow, 0);
+        gl.viewport(cell.x, cell.y, cell.w, cell.h);
+        gl.uniform4fv(at.uRoom, cell.room);
+        this.draw(one);
+        if (!sun || !shadeCell) continue;
+        this.pose(one);
+        gl.uniform1i(at.uShadow, 1);
+        gl.viewport(shadeCell.x, shadeCell.y, shadeCell.w, shadeCell.h);
+        gl.uniform4fv(at.uRoom, shadeCell.room);
+        this.triangles(mesh.sets.shade);
+      }
+      gl.disable(gl.DEPTH_TEST);
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+      this.samples.gather(PAGE_W, rows);
+    }
+
     // Everything in two goes, as a phone's GPU works through a picture at a time and going back and forth between two for each animal took
     // most of a frame (a Motorola moto g73: 34 frames a second with nine of them, 2026-12-29).
     paint(ones, sun) {
+      if (this.direct) return this.gathered(ones, sun);
       const gl = this.gl, at = this.at;
       gl.disable(gl.BLEND);
       gl.disable(gl.SCISSOR_TEST);
@@ -527,10 +662,13 @@
       gl.bindTexture(gl.TEXTURE_2D, null); // it's drawn into again next
     }
 
+    parts = new Float32Array(48);
     // Makes one's model and the way it's standing the ones that are drawn next.
     pose({ mesh, pose, turned, spread, shows }) {
-      const gl = this.gl, at = this.at, angle = (turned * Math.PI) / 2, parts = new Float32Array(48);
-      partsFor(mesh, pose).forEach((part, i) => parts.set(part, i * 16));
+      const gl = this.gl, at = this.at, angle = (turned * Math.PI) / 2, parts = this.parts, [body, head, tail] = partsFor(mesh, pose);
+      parts.set(body);
+      parts.set(head, 16);
+      parts.set(tail, 32);
       gl.uniformMatrix4fv(at["uParts[0]"], false, parts);
       gl.uniformMatrix4fv(at.uWhole, false, wholeFor(pose));
       gl.uniform2fv(at["uFeet[0]"], pose.subarray(0, 8));
@@ -592,7 +730,7 @@
     }
   }
 
-  window.SatneModels = { Animals3d, mul, move }; // for src/gl/people3d.js
+  window.SatneModels = { Animals3d, Samples, SAMPLES, mul, move, opened }; // for src/gl/people3d.js and src/gl/trees3d.js
   // Null where the GPU doesn't draw the game, or when it's turned off.
   window.makeAnimals3d = (ctx) => (ctx.gpu && typeof DecompressionStream === "function" && new URLSearchParams(location.search).get("3d") !== "0" ? new Animals3d(ctx) : null);
 })();

@@ -15,16 +15,19 @@ Usage: python3 tools/make_forest.py          everything, into art/forest/
 import functools
 import json
 import sys
-import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from model_file import unpacked  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "art/forest"
 DETAIL = 4  # picture pixels to each of the world's
+SAMPLES = 2.2  # of the land to a picture pixel, so that steep banks leave no holes
 HW, HH, TOP_PAD, EDGE, MARGIN = 16, 8, 60, 10, 80  # as in src/world.js
 VIEW_W, VIEW_H = 280, 190
 CHUNK = 512  # picture pixels on a side. Must match FOREST_CHUNK in src/world.js.
@@ -217,8 +220,7 @@ def render_ground(left, top, w, h):
     nearest = np.full((ph, pw), -1e9)
     # A tile's corners a little beyond the picture, for what's high enough to reach into it.
     sx0, sy0 = left - 4, top - 4
-    sub = 2.2  # samples to a picture pixel, so that steep banks leave no holes
-    step_x, step_y = 1 / (DETAIL * sub), 1 / (DETAIL * sub)
+    step_x, step_y = 1 / (DETAIL * SAMPLES), 1 / (DETAIL * SAMPLES)
     columns = np.arange(sx0, left + w + 4, step_x)
     for row_start in np.arange(sy0, top + h + 12, 1):
         rows = np.arange(row_start, row_start + 1, step_y)
@@ -850,6 +852,9 @@ def fence_parts(way):
     return parts
 
 
+LINED = True  # a dark line round it
+
+
 def render_parts(parts, w, h, anchor):
     base = ray_points(w, h, *anchor)
     t = np.full(len(base), 210.0)
@@ -887,7 +892,8 @@ def render_parts(parts, w, h, anchor):
         g = grown.copy()
         g[1:] |= grown[:-1]; g[:-1] |= grown[1:]; g[:, 1:] |= grown[:, :-1]; g[:, :-1] |= grown[:, 1:]
         grown = g
-    out[grown & ~solid] = (14, 20, 24, 255)
+    if LINED:
+        out[grown & ~solid] = (14, 20, 24, 255)
     return out
 
 
@@ -946,11 +952,8 @@ def stamped(points, triangles=None, size=0.0):
 @functools.cache
 def tree_shadow(kind, which, turned, detail):
     """From the tree's 3D model, turned as it stands: see tools/make_tree_meshes.py, which has to be run first."""
-    data = zlib.decompress((OUT / f"tree-{kind}-{which}.mesh").read_bytes())
-    long = int(np.frombuffer(data, "<u4", 1)[0])
-    about = json.loads(data[4:4 + long])
-    points = np.frombuffer(data, "<i2", about["points"] * 6, 4 + long).reshape(-1, 6)[:, :3] / 256
-    triangles = np.frombuffer(data, "<u2", about["corners"], 4 + long + about["points"] * 12).reshape(-1, 3)
+    _, points, _, triangles = unpacked((OUT / f"tree-{kind}-{which}.model").read_bytes())
+    points = points / 256
     c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][turned]
     points = np.stack([points[:, 0] * c + points[:, 1] * s, points[:, 1] * c - points[:, 0] * s, points[:, 2]], 1)
     return stamped(points, triangles)

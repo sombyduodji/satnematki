@@ -23,6 +23,7 @@ DETAIL = 4
 TILE = 16
 HW, HH, TOP_PAD, EDGE, MARGIN = 16, 8, 60, 10, 80  # as in src/world.js
 CHUNK = 512  # picture pixels on a side, as the forest's
+EDGE_DARK = 0.55  # the line round what stands in front of something
 CELL_H = 64  # how high a tile's picture is, in the world's pixels
 SUN = np.array([-0.8, -0.5, 0.4])
 SUN = SUN / np.linalg.norm(SUN)
@@ -36,7 +37,7 @@ PROUD = 2.6  # how far a tile on the back wall may reach out into the room, for 
 _maps = (ROOT / "data/map.js").read_text(encoding="utf-8")
 MAPS = json.loads(_maps[_maps.index("{"):_maps.rindex("}") + 1])
 
-_hand = str(ROOT / "art/fonts/Caveat.ttf")
+_hand = str(ROOT / "tools/fonts/Caveat.ttf")
 
 
 def _chalkboard():
@@ -97,6 +98,8 @@ CHALK, ALPHABET, FLAG, COVER = _chalkboard(), _alphabet(), _flag(), _cover()
 
 class Room:
     """One room's sizes and what stands where."""
+
+    sunny = (1.26, 1.2, 1.02), 16  # what the sun makes of a colour: times this, and this much more
 
     def __init__(self, name, wall_h, windows, walls, low, wall_tone, skirting, floor, board):
         self.board = board
@@ -489,10 +492,14 @@ def through_a_window(room, p):
     return reached
 
 
+def shades(facing):
+    return np.select([facing > 0.75, facing > 0.3, facing > -0.1], [1.05, 0.95, 0.82], 0.7)
+
+
 def lit(room, p, normal, rgb):
     """The colour of these surfaces in the room's light, with what shades them, and the sun where it gets in."""
     facing = normal @ ROOM_LIGHT
-    shade = np.select([facing > 0.75, facing > 0.3, facing > -0.1], [1.05, 0.95, 0.82], 0.7)
+    shade = shades(facing)
     from_windows = 0.24 * np.exp(-np.maximum(p[:, 0] - room.x0, 0) / 110)
     light = shade * (0.8 + from_windows)
     def closeness(reach):
@@ -510,7 +517,8 @@ def lit(room, p, normal, rgb):
             travel += np.maximum(d, 0.6)
         sunny = idx[~blocked]
         soft = 0.72 + 0.28 * through_a_window(room, p[sunny] + np.array([1.1, -0.7, 0]))
-        warm = np.minimum(rgb[sunny] * np.array([1.26, 1.2, 1.02]) * np.maximum(light[sunny], 0.82)[..., None] + 16, 255)
+        tint, more = room.sunny
+        warm = np.minimum(rgb[sunny] * np.array(tint) * np.maximum(light[sunny], 0.82)[..., None] + more, 255)
         out[sunny] = out[sunny] * (1 - soft[..., None]) + warm * soft[..., None]
     return out
 
@@ -605,7 +613,7 @@ def picture_from(at, t, rgb, w, h):
         edge |= (np.roll(depth, (dy, dx), (0, 1)) - depth > 2.2) & (depth > -1e5) & (np.roll(depth, (dy, dx), (0, 1)) > -1e5)
     ys, xs = at // w, at % w
     darker = edge[ys, xs]
-    rgb[darker] = rgb[darker] * 0.55
+    rgb[darker] = rgb[darker] * EDGE_DARK
     out[ys, xs, :3] = np.clip(rgb, 0, 255)
     out[ys, xs, 3] = 255
     return out

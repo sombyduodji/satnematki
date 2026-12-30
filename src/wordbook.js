@@ -351,7 +351,7 @@ function bookMissed(word) {
 function bookPicture(word, entry) {
   const canvasEl = document.createElement("canvas");
   try {
-    menuCanvas({ sprite: word.sprite, colour: entry?.c }, canvasEl);
+    finely(menuCanvas({ sprite: word.sprite, colour: entry?.c }, canvasEl), { sprite: word.sprite, colour: entry?.c });
   } catch {
     canvasEl.width = canvasEl.height = 1;
   }
@@ -514,7 +514,7 @@ function bookAnimation(word, entry) {
   const info = name && window.MAHTTE_ANIMALS[name];
   if (!info || (info.frames.length === 1 && info.rows === 1)) return null; // nothing to move: it bounces instead
   const sheet = tryWhenOnline(new Image());
-  sheet.src = `art/animals/${name}.png`;
+  sheet.src = sheetFile(name);
   const canvasEl = document.createElement("canvas");
   canvasEl.className = "moving";
   const scale = Math.min(320 / info.w, 220 / info.h);

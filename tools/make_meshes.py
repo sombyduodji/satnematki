@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
-"""Make the forest's animals of tools/make_animals.py into 3D models with moving parts, art/animals/<name>.mesh, that src/gl/animals3d.js
+"""Make the forest's animals of tools/make_animals.py into 3D models with moving parts, art/animals/<name>.model, that src/gl/animals3d.js
 draws live.
 
 The shapes and their paint are the same as in the sheets: each part's surface is found (surface nets) and painted point by point. How a leg, a
 tail or a wing bends is found by moving it in the model: every point follows the nearest of the shapes (tubes and ellipsoids) that its part is
 made of. The numbers that the poses need (POSES and PACES there) go into the file with it, so that they're only written down once.
 
-The file, packed with deflate: how long the text is (4 bytes), the text (JSON, filled up to 4 bytes), then the points of 20 bytes each and the
-triangles. A point: x, y, z in 1/256 (int16), its part and when it shows (bytes); its normal and its first weight (int8, 1 is 127); its colour
+The file is packed by tools/model_file.py. A point: x, y, z in 1/256 (int16), its part and when it shows (bytes); its normal and its first weight (int8, 1 is 127); its colour
 and an empty byte; two more weights and two empty bytes. A leg's weights: how far it goes along with the foot forward, how far forward as the
 foot is lifted, and how far up with it. A tail's: how much of the swing. An open wing's: how much of the elbow's, the wrist's and the tip's
 height. An owl's: how much of its head's turn.
 
 Usage: python3 tools/make_meshes.py [name ...]
 """
-import json
 import sys
-import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -24,6 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_animals as A  # noqa: E402
+from model_file import packed  # noqa: E402
 
 POINTS = 11000  # about how many points a model gets
 BODY, HEAD, TAIL, LEG, WING, FLAP, OWL = 0, 1, 2, 3, 7, 8, 9  # the parts; the legs are 3 to 6, in the order of paces()
@@ -349,10 +347,8 @@ def make(name, fine=None):
             about["run"], about["steps"] = A.PACES[name]["run"], A.soft_lengths(name)
     if pose:
         about.update({k: pose[k] for k in ("neck", "root", "turn", "head_down", "tail_turn", "graze", "drop")})
-    text = json.dumps(about, separators=(",", ":"), default=float).encode()
-    text += b" " * (-len(text) % 4)
-    file = zlib.compress(np.uint32(len(text)).astype("<u4").tobytes() + text + v.tobytes() + faces.astype("<u2").tobytes(), 9)
-    (A.OUT / f"{name}.mesh").write_bytes(file)
+    file = packed(about, v["at"], v.view("u1").reshape(count, 20)[:, 6:].T, faces)
+    (A.OUT / f"{name}.model").write_bytes(file)
     return f"{name}: {count} points, {len(faces) // 1} triangles, {fine:.2f} apart, {round(len(file) / 1024)} KB, legs {len(legs)}, swing {swing:.2f}, room {about['room']} {about.get('airroom', '')}"
 
 

@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Make the forest's trees as light 3D models for the GPU: art/forest/tree-<kind>-<n>.mesh, drawn by src/gl/trees3d.js.
+"""Make the forest's trees as light 3D models for the GPU: art/forest/tree-<kind>-<n>.model, drawn by src/gl/trees3d.js.
 
 They're the same shapes as the pictures', from tools/make_forest.py. The leaves are a mesh of the crown's own surface, and the trunk and the
 branches are thin tubes, so that the finest of them aren't lost. The bark, the needles and the fine roughness are painted by the GPU.
 
-A file, compressed with zlib: the length of a header, the header as JSON, points of 12 bytes and triangles of three 16-bit numbers.
-A point: where it is as 3 × int16 in 256ths, its part (0 bark, 1 leaves), how much it stirs in the wind, its normal as 3 × int8, and when it stirs.
+The files are packed by tools/model_file.py. A point: where it is as 3 × int16 in 256ths, its part (0 bark, 1 leaves), how much it stirs in the wind, its normal as 3 × int8, and when it stirs.
 
     python3 -B tools/make_tree_meshes.py            # all of them
     python3 -B tools/make_tree_meshes.py P-2 B-1    # only these
 """
-import json
 import sys
-import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -20,6 +17,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_forest as F  # noqa: E402
+from model_file import packed  # noqa: E402
 from make_meshes import surface  # noqa: E402
 
 POINTS = {"P": 5200, "S": 4200, "B": 5200, "J": 1800, "R": 2600}  # about how many a crown may take
@@ -96,12 +94,10 @@ def make(name):
     # What's near each other stirs together.
     out["phase"] = np.round(127 * np.sin(points[:, 0] * 0.21 + points[:, 2] * 0.13) * np.cos(points[:, 1] * 0.19 - points[:, 2] * 0.07))
     low, high = points.min(0), points.max(0)
-    about = {"kind": "SPBJR".index(kind), "points": len(points), "corners": int(triangles.size), "height": round(height, 2),
+    about = {"kind": "SPBJR".index(kind), "height": round(height, 2),
              "reach": round(float(away.max()), 2), "top": round(float(high[2]), 2)}
-    head = json.dumps(about, separators=(",", ":")).encode()
-    head += b" " * (-(len(head) + 4) % 4)
-    data = zlib.compress(np.uint32(len(head)).tobytes() + head + out.tobytes() + triangles.astype("<u2").tobytes(), 9)
-    (F.OUT / f"tree-{name}.mesh").write_bytes(data)
+    data = packed(about, out["at"], out.view("u1").reshape(len(out), 12)[:, 6:].T, triangles)
+    (F.OUT / f"tree-{name}.model").write_bytes(data)
     return f"{name}: {len(points)} points, {len(triangles)} triangles, {len(data) // 1024} KB, reach {about['reach']}, top {about['top']}"
 
 

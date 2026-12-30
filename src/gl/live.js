@@ -369,11 +369,11 @@
         if (within(ex, ez + 0.12, 1.22, 1.62)) m = m_iris;
         if (within(ex, ez + 0.12, 0.58, 0.8)) m = m_pupil;
         if (within(ex + 0.4, ez - 0.5, 0.36, 0.42)) m = m_sclera;
-        if (ez > 1.05) m = m_pupil;
+        if (ez > ${window.SATNE_SOFT ? "1.32 - ex * ex * 0.28" : "1.05"}) m = m_pupil;
       }
       if (within(q.x - side * 3.55, q.z + 2.1, 0.85, 0.45)) m = m_blush;
     }
-    if (abs(q.x) < 0.95 && abs(q.z + 2.95 + q.x * q.x * 0.1) < 0.2) m = m_mouth;
+    if (${window.SATNE_SOFT ? "abs(q.x) < 1.3 && abs(q.z + 3.2 - q.x * q.x * 0.36) < 0.24" : "abs(q.x) < 0.95 && abs(q.z + 2.95 + q.x * q.x * 0.1) < 0.2"}) m = m_mouth;
     return m;
   }
   int paint(int i, vec3 p) {
@@ -441,7 +441,10 @@
     vec2 e = vec2(1.0, -1.0) * 0.035;
     vec3 n = normalize(e.xyy * nearest(p + e.xyy) + e.yyx * nearest(p + e.yyx) + e.yxy * nearest(p + e.yxy) + e.xxx * nearest(p + e.xxx));
     float lit = dot(n, vec3(-0.5, 0.62, 0.6)) / ${Math.hypot(0.5, 0.62, 0.6).toFixed(8)};
-    oColour = vec4(texelFetch(uPalette, ivec2(lit > 0.62 ? 2 : lit > 0.06 ? 1 : 0, m), 0).rgb, 1.0);
+    ${window.SATNE_SOFT ? `vec3 dark = texelFetch(uPalette, ivec2(0, m), 0).rgb, middle = texelFetch(uPalette, ivec2(1, m), 0).rgb, light = texelFetch(uPalette, ivec2(2, m), 0).rgb;
+    float open = 1.0 - 0.45 * clamp(1.0 - nearest(p + n * 0.9) / 0.9, 0.0, 1.0) - 0.25 * clamp(1.0 - nearest(p + n * 2.0) / 2.0, 0.0, 1.0);
+    oColour = vec4(mix(mix(dark, middle, smoothstep(-0.55, 0.3, lit)), light, smoothstep(0.25, 1.0, lit) * 0.85) * mix(1.0, open, 0.7), 1.0);`
+    : "oColour = vec4(texelFetch(uPalette, ivec2(lit > 0.62 ? 2 : lit > 0.06 ? 1 : 0, m), 0).rgb, 1.0);"}
     float depth = floor(clamp((t + 32.0) / 64.0, 0.0, 1.0) * 65535.0);
     oPart = vec4(floor(depth / 256.0) / 255.0, mod(depth, 256.0) / 255.0, float(m) / 255.0, 1.0);
   }`;
@@ -468,6 +471,23 @@
       ivec2 to = c + ivec2(x, y);
       if (abs(x) + abs(y) <= 2 && to == clamp(to, ivec2(0), LAST) && texelFetch(uPart, to, 0).a > 0.5) oColour = vec4(27.0, 20.0, 32.0, 255.0) / 255.0;
     }
+  }`;
+
+  // ?look=soft: no lines, and see-through at the edge as much as there is of the figure round it.
+  const SOFT_EDGE_FS = `#version 300 es
+  precision highp float; precision highp int;
+  uniform highp sampler2D uColour, uPart, uPalette; uniform ivec2 uAt; out vec4 oColour;
+  vec4 at(ivec2 c) { return c == clamp(c, ivec2(0), ivec2(${W - 1}, ${H - 1})) ? texelFetch(uColour, c, 0) : vec4(0.0); }
+  void main() {
+    ivec2 c = ivec2(gl_FragCoord.xy) - uAt; vec4 mine = at(c), sum = mine * 4.0;
+    for (int k = 0; k < 4; k++) {
+      ivec2 side = k == 0 ? ivec2(1, 0) : k == 1 ? ivec2(-1, 0) : k == 2 ? ivec2(0, 1) : ivec2(0, -1), corner = ivec2(k < 2 ? 1 : -1, k % 2 == 0 ? 1 : -1);
+      sum += at(c + side) * 2.0 + at(c + corner);
+    }
+    float much = sum.a / 16.0;
+    if (sum.a == 0.0) oColour = vec4(0.0);
+    else if (mine.a < 0.5) oColour = vec4(sum.rgb / sum.a, 1.0) * smoothstep(0.1, 0.9, much);
+    else oColour = vec4(mix(sum.rgb / sum.a, mine.rgb, 0.9), 1.0) * smoothstep(0.1, 0.75, much);
   }`;
 
   // ------------------------------------------------------------------ drawing and keeping the poses
@@ -501,7 +521,7 @@
       this.pictureAt = -99;
       this.clock = 0;
       this.stats = { drawn: 0, missed: 0, other: 0, asked: 0 };
-      this.programs = [MODEL_FS, LINES_FS].map((source) => this.program(source));
+      this.programs = [MODEL_FS, window.SATNE_SOFT ? SOFT_EDGE_FS : LINES_FS].map((source) => this.program(source));
       // Asking now whether they compiled would stop the page until they have, about a second on a OnePlus Nord N10.
       this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();

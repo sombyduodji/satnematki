@@ -1,6 +1,6 @@
 # Sátnemátki
 
-*Sátnemátki* means "word journey" in Northern Sámi. Version 0.5.7, a technology demo.
+*Sátnemátki* means "word journey" in Northern Sámi. Version 0.5.8, a technology demo.
 
 A Northern Sámi word game for children. The player creates a character, Máhtte or Biret, chooses a place, and
 walks around it in an isometric view with a camera that follows: furniture and family at home, animals in the forest, coloured books on the shelves and
@@ -62,11 +62,13 @@ python3 tools/make_mahtte.py
 
 This draws the base models and every sprite sheet. See [art/mahtte/README.md](art/mahtte/README.md).
 
+The forest, the grocery store, the classrooms and the menus have a soft look without dark lines, on by default since v0.5.8; `?look=old` on the address shows the pixel look from before it. Its pictures are made by `tools/make_forest_soft.py`, `tools/make_church_soft.py`, `tools/make_store_soft.py`, `tools/make_classrooms_soft.py`, `tools/make_cards_soft.py` and `tools/make_menu_soft.py` (the last two take them from the game itself, in Chrome), into `art/*-soft/`. The other places still have the pixel look.
+
 With the GPU, the player's character isn't drawn from a sheet but live, by `src/gl/live.js`, from the same model. When the model or a pose is changed in the script, change it there too and compare them: `python3 tools/check_live.py` (needs Playwright and Chrome). `?live=0` on the address uses the sheets. Between the sheets' poses it also draws ones of its own, for turning and for the cloth (`softSpec`); `?soft=0` on the address leaves them out, to compare.
 
-The forest's animals and trees are drawn live as 3D models. `tools/make_meshes.py` makes the animals' (`art/animals/*.mesh`) with moving parts from the shapes in `tools/make_animals.py`, and `src/gl/animals3d.js` draws them; `tools/make_tree_meshes.py` makes the trees' (`art/forest/tree-*.mesh`) from those in `tools/make_forest.py`, and `src/gl/trees3d.js` draws them. After changing an animal, run its two scripts. After changing a tree or the map, run `tools/make_tree_meshes.py`, `tools/make_forest.py` and `tools/make_light.py forest`, in that order, as the shadows on the ground are the models' own. `?3d=0` on the address uses the pictures, as do the menus, the cards and a device where the models can't be drawn. The church, its fence, the stones and the plants are 3D shapes or drawings painted ahead: they never move, so they'd look the same drawn live. The pictures on the animals' word cards are in one small file, `art/animals/cards.png`: `make_animals.py` makes it anew each time it runs, and `python3 tools/make_animals.py cards` makes only that.
+The forest's animals and trees are drawn live as 3D models. `tools/make_meshes.py` makes the animals' (`art/animals/*.model`) with moving parts from the shapes in `tools/make_animals.py`, and `src/gl/animals3d.js` draws them; `tools/make_tree_meshes.py` makes the trees' (`art/forest/tree-*.model`) from those in `tools/make_forest.py`, and `src/gl/trees3d.js` draws them. After changing an animal, run its two scripts. After changing a tree or the map, run `tools/make_tree_meshes.py`, `tools/make_forest.py` and `tools/make_light.py forest`, in that order, as the shadows on the ground are the models' own. `?3d=0` on the address uses the pictures, as do the menus, the cards and a device where the models can't be drawn. The church, its fence, the stones and the plants are 3D shapes or drawings painted ahead: they never move, so they'd look the same drawn live. The pictures on the animals' word cards are in one small file, `art/animals/cards.png`: `make_animals.py` makes it anew each time it runs, and `python3 tools/make_animals.py cards` makes only that.
 
-The stores' people, the teacher and the classmates are 3D models as well. `tools/make_people_meshes.py` makes `art/animals/person_*.mesh` from the shapes in `tools/make_mahtte.py`, with what they carry in `person_things.mesh`, and `src/gl/people3d.js` draws them. Run it again after changing the people or `CLASSMATES` in `tools/make_mahtte.py` or `PERSON_LOOKS` in `src/models.js`.
+The stores' people, the teacher and the classmates are 3D models as well. `tools/make_people_meshes.py` makes `art/animals/person_*.model` from the shapes in `tools/make_mahtte.py`, with what they carry in `person_things.model`, and `src/gl/people3d.js` draws them. Run it again after changing the people or `CLASSMATES` in `tools/make_mahtte.py` or `PERSON_LOOKS` in `src/models.js`.
 
 ## Drawing on the GPU (a test)
 
