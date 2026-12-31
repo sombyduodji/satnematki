@@ -2305,6 +2305,7 @@ function changePlayer() {
   makingNewPlayer = true;
   try {
     localStorage.removeItem("mahtte.name");
+    localStorage.removeItem("mahtte.player"); // else, after a reload here, the new name would go to the player before, with their word book
   } catch {
     // Private windows may refuse; the old name is then only offered as a suggestion.
   }
