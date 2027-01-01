@@ -405,7 +405,9 @@ footer a { color: #cfe3ee; }
   cursor: pointer;
 }
 #guide-box button:hover, #guide-box button:focus-visible { background: rgba(255, 255, 255, 0.34); }
-@media (min-width: 700px) {
+/* A small phone lying sideways too: src/small-screen.js lays the page out 700 px wide there, but in fullscreen, where the rounds are played,
+   Chrome on Android keeps to the phone's own width. The same in world.js (WIDE_LAYOUT). */
+@media (min-width: 700px), (min-width: 500px) and (orientation: landscape) and (pointer: coarse) {
   body:not(.menu) main {
     display: grid;
     grid-template-columns: var(--game, 100%);
@@ -605,7 +607,7 @@ main #card.answered.right { box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35), inset 0 
 #card.answered .card-stars { color: #f7c919; letter-spacing: 2px; text-shadow: 0 1px 0 #b58a00; }
 #card.answered .bubble { position: relative; border-radius: 16px; background: #fff; box-shadow: 0 2px 0 #e6dcc0; }
 
-@media (min-width: 700px) {
+@media (min-width: 700px), (min-width: 500px) and (orientation: landscape) and (pointer: coarse) {
   body:not(.menu) #prompt.quest { max-width: 62%; padding: 6px 16px 6px 6px; border-radius: 99px; background: rgba(14, 26, 44, 0.82); backdrop-filter: blur(6px); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35); }
   body:not(.menu) #prompt.quest #hear-again { pointer-events: auto; }
   body:not(.menu) #note { margin-top: 58px; }
@@ -663,7 +665,7 @@ main #card.keypad { padding: 14px; border-radius: 20px; color: #14213d; backgrou
 #card.keypad #lesson-close { color: #14213d; background: #ece3c8; }
 #card.keypad .note { min-height: 0; color: #b5342c; font-weight: 700; }
 #card.keypad .note:empty { display: none; }
-@media (min-width: 700px) {
+@media (min-width: 700px), (min-width: 500px) and (orientation: landscape) and (pointer: coarse) {
   body:not(.menu) #top-hint { margin-top: 82px; }
 }
 @media (max-width: 699px) {
@@ -898,6 +900,14 @@ body.touch-ui #prompt.quest .slot canvas { max-width: 16px; max-height: 14px; }
 @media (max-width: 600px) { body.touch-ui #prompt.quest .target { font-size: 16px; } }
 body.touch-ui:not(.menu) .paper-list { font-size: 20px; line-height: 1.12; padding: 8px 14px 10px; columns: 2; column-gap: 18px; }
 body.touch-ui:not(.menu) .paper-list li { break-inside: avoid; }
+/* What was found stays up for a few seconds, and on a small phone its card reaches over the joystick and the buttons: touches go through it. */
+body.touch-ui:not(.menu) #card.answered { pointer-events: none; }
+/* The smallest of the phones lying sideways: the list stays above the buttons, and the bar beside the corner's. */
+@media (max-width: 600px) and (orientation: landscape) {
+  body.touch-ui:not(.menu) .paper-list { font-size: 16px; line-height: 1.05; padding: 5px 12px 7px; }
+  body.touch-ui:not(.menu) #prompt.quest { margin-left: 48px; gap: 6px; padding-right: 8px; }
+  body.touch-ui:not(.seated) #prompt.quest .ask { min-width: 62px; }
+}
 body.touch-ui:not(.menu) .paper-list small, body.touch-ui:not(.menu) .paper-list li[data-left]::after { font-size: 15px; }
 #turn-phone { display: none; }
 @media (orientation: portrait) {

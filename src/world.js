@@ -1187,11 +1187,13 @@ canvas.addEventListener("wheel", (event) => {
   if (next !== undefined && next !== VIEW_ZOOM) zoomButtons.querySelector(`button[data-zoom="${next}"]`)?.click();
 }, { passive: false });
 
+// Where everything floats on the game: the same rule as in style.css.
+const WIDE_LAYOUT = matchMedia("(min-width: 700px), (min-width: 500px) and (orientation: landscape) and (pointer: coarse)");
 function chooseCanvasDetail() {
   const ratio = window.devicePixelRatio || 1;
   VIEW_W = BASE_VIEW_W;
   VIEW_H = BASE_VIEW_H;
-  if (window.innerWidth >= 700 && !document.body.classList.contains("menu")) {
+  if (WIDE_LAYOUT.matches && !document.body.classList.contains("menu")) {
     // Room for the game and everything else on the page too, the links under it among them, so that nothing needs scrolling to.
     const view = canvas.parentElement, page = view?.closest("main");
     // With touch controls everything floats on the game and nothing is under it, so it may fill the screen.
